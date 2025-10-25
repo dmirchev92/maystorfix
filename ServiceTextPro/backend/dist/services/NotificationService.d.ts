@@ -27,6 +27,7 @@ export declare class NotificationService {
     notifyCaseAssigned(caseId: string, customerId: string, providerId: string, providerName: string): Promise<void>;
     notifyCaseAccepted(caseId: string, providerId: string, customerName: string): Promise<void>;
     notifyCaseCompleted(caseId: string, customerId: string, providerId: string): Promise<void>;
+    private sendSurveyToChat;
     notifyNewCaseAvailable(caseId: string, category: string, location: string, providerIds: string[]): Promise<void>;
     notifyReviewRequest(caseId: string, customerId: string, providerName: string): Promise<void>;
 }

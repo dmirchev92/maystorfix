@@ -24,11 +24,15 @@ import * as marketplaceController from './controllers/marketplaceController';
 import * as chatTokenController from './controllers/chatTokenController';
 import * as referralController from './controllers/referralController';
 import * as chatController from './controllers/chatController';
+import { ChatController, chatErrorHandler } from './controllers/chatControllerV2';
+import { ChatService } from './services/ChatService';
+import { ChatRepository } from './models/ChatRepository';
+import { ChatSocketHandler } from './socket/chatSocket';
 import * as caseController from './controllers/caseController';
 import * as notificationController from './controllers/notificationController';
 import * as reviewController from './controllers/reviewController';
 import { authenticateToken } from './middleware/auth';
-import { SQLiteDatabase } from './models/SQLiteDatabase';
+import { DatabaseFactory } from './models/DatabaseFactory';
 // import businessRoutes from '@/controllers/businessController';
 // import analyticsRoutes from '@/controllers/analyticsController';
 
@@ -56,8 +60,10 @@ class ServiceTextProServer {
   private app: express.Application;
   private httpServer: any;
   private io: SocketIOServer;
+  private static instance: ServiceTextProServer;
 
   constructor() {
+    ServiceTextProServer.instance = this;
     this.app = express();
     this.httpServer = createServer(this.app);
     this.io = new SocketIOServer(this.httpServer, {
@@ -105,7 +111,7 @@ class ServiceTextProServer {
 
     // CORS configuration with GDPR compliance
     this.app.use(cors({
-      origin: config.security.cors.enabled ? config.security.cors.origin : ['http://localhost:3000', 'http://192.168.0.129:3002'],
+      origin: config.security.cors.enabled ? config.security.cors.origin : ['http://localhost:3000', 'http://192.168.0.129:3002', 'http://46.224.11.139'],
       credentials: config.security.cors.enabled ? config.security.cors.credentials : true,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
       allowedHeaders: [
@@ -376,12 +382,35 @@ class ServiceTextProServer {
     this.app.post('/api/v1/marketplace/conversations/:conversationId/messages', marketplaceController.sendMessage);
     this.app.put('/api/v1/marketplace/conversations/:conversationId', marketplaceController.updateConversation);
     
-    // Chat routes
-    this.app.post('/api/v1/chat/conversations', chatController.startConversation);
-    this.app.post('/api/v1/chat/messages', chatController.sendMessage);
-    this.app.get('/api/v1/chat/messages', chatController.getAllMessages);
-    this.app.get('/api/v1/chat/provider/:providerId/conversations', chatController.getProviderConversations);
-    this.app.put('/api/v1/chat/conversations/:conversationId/read', chatController.markAsRead);
+    // NEW Professional Chat System Routes
+    const db = DatabaseFactory.getDatabase() as any; // PostgreSQLDatabase
+    const chatRepo = new ChatRepository(db.pool);
+    const chatService = new ChatService(chatRepo);
+    const chatControllerV2 = new ChatController(chatService);
+    
+    // Make io available to controllers
+    this.app.use((req: any, res, next) => {
+      req.io = this.io;
+      next();
+    });
+    
+    this.app.get('/api/v1/chat/conversations', authenticateToken, chatControllerV2.getConversations);
+    this.app.post('/api/v1/chat/conversations', authenticateToken, chatControllerV2.createConversation);
+    this.app.get('/api/v1/chat/conversations/:id', authenticateToken, chatControllerV2.getConversation);
+    this.app.get('/api/v1/chat/conversations/:id/messages', authenticateToken, chatControllerV2.getMessages);
+    this.app.post('/api/v1/chat/conversations/:id/messages', authenticateToken, chatControllerV2.sendMessage);
+    this.app.post('/api/v1/chat/conversations/:id/read', authenticateToken, chatControllerV2.markAsRead);
+    this.app.patch('/api/v1/chat/messages/:id', authenticateToken, chatControllerV2.editMessage);
+    this.app.delete('/api/v1/chat/messages/:id', authenticateToken, chatControllerV2.deleteMessage);
+    this.app.post('/api/v1/chat/messages/:id/receipts', authenticateToken, chatControllerV2.updateReceipt);
+    this.app.get('/api/v1/chat/messages/:id/receipts', authenticateToken, chatControllerV2.getReceipts);
+    
+    // Chat error handler
+    this.app.use('/api/v1/chat', chatErrorHandler);
+    
+    // Initialize chat sockets
+    const chatSocketHandler = new ChatSocketHandler(this.io, chatService);
+    chatSocketHandler.initialize();
     
     // Referral system routes
     this.app.get('/api/v1/referrals/code', authenticateToken, referralController.getReferralCode);
@@ -404,7 +433,9 @@ class ServiceTextProServer {
     this.app.get('/api/v1/cases/:caseId/smart-matches', caseController.getSmartMatches);
     this.app.post('/api/v1/cases/:caseId/decline', caseController.declineCase);
     this.app.post('/api/v1/cases/:caseId/accept', caseController.acceptCase);
+    this.app.put('/api/v1/cases/:caseId/accept', caseController.acceptCase); // REST convention
     this.app.post('/api/v1/cases/:caseId/complete', caseController.completeCase);
+    this.app.put('/api/v1/cases/:caseId/complete', caseController.completeCase); // REST convention
     this.app.put('/api/v1/cases/:caseId/status', caseController.updateCaseStatus);
     this.app.post('/api/v1/cases/:caseId/auto-assign', caseController.autoAssignCase);
 
@@ -435,260 +466,131 @@ class ServiceTextProServer {
     this.app.get('/api/v1/reviews/pending', authenticateToken, reviewController.getPendingReviews);
     this.app.post('/api/v1/reviews/request', reviewController.sendReviewRequest);
 
-    // Chat token system routes (existing implementation)
-    // this.app.get('/api/v1/chat/tokens/:spIdentifier', chatTokenController.getTokens);
-    // this.app.post('/api/v1/chat/public/:spIdentifier/validate/:token', chatTokenController.validateToken);
-    // this.app.get('/api/v1/chat/sessions/:sessionId/validate', chatTokenController.validateSession);
+    // ==================== OLD CHAT ROUTES - DISABLED ====================
+    // These routes are replaced by Chat API V2 above
+    // this.app.get('/api/v1/chat/conversations/:conversationId/messages', chatController.getMessages);
+    // this.app.get('/api/v1/chat/conversations/:conversationId', chatController.getConversation);
+    // this.app.get('/api/v1/chat/user/:userId/conversations', chatController.getUserConversations);
+    // this.app.get('/api/v1/chat/unified/:conversationId/messages', chatController.getUnifiedMessages);
 
-  // Dashboard stats endpoint
-  this.app.get('/api/v1/dashboard/stats', (req: Request, res: Response) => {
-    // For now, return mock data. Later this will be replaced with real database queries
-    res.json({
-      success: true,
-      data: {
-        totalCalls: 0,
-        missedCalls: 0,
-        responseRate: 100,
-        avgResponseTime: '0m 0s',
-        activeConversations: 0
-      },
-      metadata: {
-        timestamp: new Date().toISOString(),
-        version: config.app.version
-      }
-    });
-  });
+    // Chat token system routes
+    const chatTokenRoutes = require('./controllers/chatTokenController').default;
+    this.app.use('/api/v1/chat', chatTokenRoutes);
 
-  // GDPR-required privacy notice endpoint
-  this.app.get('/api/v1/gdpr/privacy-notice', (req: Request, res: Response) => {
-    res.json({
-      success: true,
-      data: {
-        privacyPolicy: config.gdpr.urls.privacyPolicy,
-        termsOfService: config.gdpr.urls.termsOfService,
-        cookiePolicy: config.gdpr.urls.cookiePolicy,
-        dpoContact: config.gdpr.dpo,
-        dataRetentionPolicies: {
-          conversationData: `${config.gdpr.dataRetention.conversationMonths} months`,
-          businessData: `${config.gdpr.dataRetention.businessDataMonths} months`,
-          analyticsData: `${config.gdpr.dataRetention.analyticsMonths} months`,
-          auditLogs: `${config.gdpr.dataRetention.auditLogMonths} months`
-        },
-        userRights: [
-          'Right to information',
-          'Right of access',
-          'Right to rectification', 
-          'Right to erasure',
-          'Right to restrict processing',
-          'Right to data portability',
-          'Right to object'
-        ]
-      },
-      gdpr: {
-        dataProcessingBasis: 'legal_obligation',
-        retentionPeriod: 'indefinite (legal requirement)',
-        rightsInformation: 'This information is provided as required by GDPR Article 13-14'
-      }
-    });
-  });
+    // SMS configuration routes
+    const smsController = require('./controllers/smsController').default;
+    this.app.use('/api/v1/sms', smsController);
 
-  // API documentation endpoint
-  if (config.features.swagger) {
-    this.app.get('/api/v1/docs', (req: Request, res: Response) => {
-      res.json({
-        message: 'ServiceText Pro API Documentation',
-        version: config.app.version,
-        endpoints: {
-          authentication: '/api/v1/auth/*',
-          gdpr: '/api/v1/gdpr/*',
-          business: '/api/v1/business/*',
-          messaging: '/api/v1/messaging/*',
-          analytics: '/api/v1/analytics/*'
-        },
-        gdprCompliance: true
-      });
-    });
-  }
-
-  // Add Socket.IO instance to all requests for real-time updates
-  this.app.use((req: Request, res: Response, next: NextFunction) => {
-    (req as any).io = this.io;
-    next();
-  });
-
-  // Mount route controllers
-  this.app.use('/api/v1/auth', authRoutes);
-  this.app.use('/api/v1/gdpr', gdprRoutes);
-  this.app.use('/api/v1/messaging', messagingRoutes);
-  
-  // Marketplace routes
-  this.app.get('/api/v1/marketplace/providers/search', marketplaceController.searchProviders);
-  this.app.get('/api/v1/marketplace/providers/:id', marketplaceController.getProvider);
-  this.app.post('/api/v1/marketplace/providers/profile', marketplaceController.createOrUpdateProfile);
-  this.app.get('/api/v1/marketplace/categories', marketplaceController.getServiceCategories);
-  this.app.get('/api/v1/marketplace/locations/cities', marketplaceController.getCities);
-  this.app.get('/api/v1/marketplace/locations/neighborhoods', marketplaceController.getNeighborhoods);
-  this.app.post('/api/v1/marketplace/inquiries', marketplaceController.createInquiry);
-  this.app.get('/api/v1/marketplace/inquiries', marketplaceController.getInquiries);
-  this.app.post('/api/v1/marketplace/reviews', marketplaceController.addReview);
-  this.app.post('/api/v1/marketplace/conversations/:conversationId/messages', marketplaceController.sendMessage);
-  
-  // Chat routes
-  this.app.post('/api/v1/chat/conversations', chatController.startConversation);
-  this.app.post('/api/v1/chat/messages', chatController.sendMessage);
-  this.app.get('/api/v1/chat/messages', chatController.getAllMessages);
-  this.app.get('/api/v1/chat/conversations/:conversationId/messages', chatController.getMessages);
-  this.app.get('/api/v1/chat/conversations/:conversationId', chatController.getConversation);
-  this.app.get('/api/v1/chat/provider/:providerId/conversations', chatController.getProviderConversations);
-  this.app.put('/api/v1/chat/conversations/:conversationId/read', chatController.markAsRead);
-  
-  // New chat token system routes
-  const chatTokenRoutes = require('./controllers/chatTokenController').default;
-  this.app.use('/api/v1/chat', chatTokenRoutes);
-  
-  // SMS configuration routes
-  const smsController = require('./controllers/smsController').default;
-  this.app.use('/api/v1/sms', smsController);
-  // Simple base64 image upload (for mobile without multipart libs)
-  this.app.post('/api/v1/uploads/image', async (req: Request, res: Response) => {
-    try {
-      const { userId, filename, data } = req.body as any;
-      if (!data) {
-        return res.status(400).json({ success: false, error: { code: 'BAD_REQUEST', message: 'data (base64) required' } });
-      }
-      const baseName = (filename || `image_${Date.now()}.jpg`).replace(/[^a-zA-Z0-9_.-]/g, '_');
-      const userDir = path.join(process.cwd(), 'uploads', userId || 'public');
-      if (!fs.existsSync(userDir)) fs.mkdirSync(userDir, { recursive: true });
-      const filePath = path.join(userDir, `${Date.now()}_${baseName}`);
-      const base64 = (data as string).replace(/^data:\w+\/[-+\.\w]+;base64,/, '');
-      fs.writeFileSync(filePath, Buffer.from(base64, 'base64'));
-      const publicUrl = `/uploads/${userId || 'public'}/${path.basename(filePath)}`;
-      return res.json({ success: true, data: { url: publicUrl } });
-    } catch (e) {
-      return res.status(500).json({ success: false, error: { code: 'UPLOAD_FAILED', message: 'Failed to upload image' } });
-    }
-  });
-  this.app.get('/api/v1/users/:userId/public-id', chatController.getUserPublicId);
-
-  // Old public chat route removed - using new ChatTokenService system
-  
-  // Old latest token route removed - using new ChatTokenService system
-
-  // Mobile app unified chat routes
-  this.app.get('/api/v1/chat/user/:userId/conversations', chatController.getUserConversations);
-  this.app.get('/api/v1/chat/unified/:conversationId/messages', chatController.getUnifiedMessages);
-  
-  // this.app.use('/api/v1/business', businessRoutes);
-  // this.app.use('/api/v1/analytics', analyticsRoutes);
-
-  // Dashboard endpoints
-  this.app.get('/api/v1/dashboard/stats', (req: Request, res: Response) => {
-    res.json({
-      success: true,
-      data: {
-        totalCalls: 0,
-        missedCalls: 0,
-        responseRate: 0,
-        avgResponseTime: 0,
-        activeConversations: 0
-      },
-      gdpr: {
-        dataProcessingBasis: 'legitimate_interest',
-        retentionPeriod: '24 hours',
-        rightsInformation: config.gdpr.urls.privacyPolicy
-      }
-    });
-  });
-
-  // Sync endpoints
-  this.app.post('/api/v1/sync/missed-calls', (req: Request, res: Response) => {
-    const { missedCalls } = req.body;
-    
-    // Log the sync request
-    logger.info('Missed calls sync request', {
-      count: missedCalls?.length || 0,
-      ip: req.ip,
-      userAgent: req.get('User-Agent')
-    });
-
-    res.json({
-      success: true,
-      data: {
-        synced: missedCalls?.length || 0,
-        timestamp: new Date().toISOString()
-      },
-      gdpr: {
-        dataProcessingBasis: 'legitimate_interest',
-        retentionPeriod: '24 hours',
-        rightsInformation: config.gdpr.urls.privacyPolicy
-      }
-    });
-  });
-
-  this.app.post('/api/v1/sync/sms-sent', (req: Request, res: Response) => {
-    const { smsData } = req.body;
-    
-    // Log the SMS sync request
-    logger.info('SMS sent sync request', {
-      count: smsData?.length || 0,
-      ip: req.ip,
-      userAgent: req.get('User-Agent')
-    });
-
-    res.json({
-      success: true,
-      data: {
-        synced: smsData?.length || 0,
-        timestamp: new Date().toISOString()
-      },
-      gdpr: {
-        dataProcessingBasis: 'legitimate_interest',
-        retentionPeriod: '24 hours',
-        rightsInformation: config.gdpr.urls.privacyPolicy
-      }
-    });
-  });
-
-  // Placeholder routes for demonstration
-  this.app.get('/api/v1/status', (req: Request, res: Response) => {
-    res.json({
-      success: true,
-      data: {
-        server: 'ServiceText Pro Backend',
-        status: 'operational',
-        features: {
-          gdprCompliance: config.gdpr.enabled,
-          bulgarianSupport: true,
-          aiConversations: config.features.aiConversations,
-          multiPlatformMessaging: true
+    // Simple base64 image upload (for mobile without multipart libs)
+    this.app.post('/api/v1/uploads/image', async (req: Request, res: Response) => {
+      try {
+        const { userId, filename, data } = req.body as any;
+        if (!data) {
+          return res.status(400).json({ success: false, error: { code: 'BAD_REQUEST', message: 'data (base64) required' } });
         }
-      },
-      gdpr: {
-        dataProcessingBasis: 'legitimate_interest',
-        retentionPeriod: 'Not applicable for status information',
-        rightsInformation: config.gdpr.urls.privacyPolicy
+        const baseName = (filename || `image_${Date.now()}.jpg`).replace(/[^a-zA-Z0-9_.-]/g, '_');
+        const userDir = path.join(process.cwd(), 'uploads', userId || 'public');
+        if (!fs.existsSync(userDir)) fs.mkdirSync(userDir, { recursive: true });
+        const filePath = path.join(userDir, `${Date.now()}_${baseName}`);
+        const base64 = (data as string).replace(/^data:\w+\/[-+\.\w]+;base64,/, '');
+        fs.writeFileSync(filePath, Buffer.from(base64, 'base64'));
+        const publicUrl = `/uploads/${userId || 'public'}/${path.basename(filePath)}`;
+        return res.json({ success: true, data: { url: publicUrl } });
+      } catch (e) {
+        return res.status(500).json({ success: false, error: { code: 'UPLOAD_FAILED', message: 'Failed to upload image' } });
       }
     });
-  });
 
-  // 404 handler for API routes
-  this.app.use('/api', (req: Request, res: Response, next: NextFunction) => {
-    if (!res.headersSent) {
-      res.status(404).json({
-        success: false,
-        error: {
-          code: 'ENDPOINT_NOT_FOUND',
-          message: `API endpoint ${req.method} ${req.path} not found`
+    // User public ID route - DISABLED (part of old chat system)
+    // this.app.get('/api/v1/users/:userId/public-id', chatController.getUserPublicId);
+
+    // Sync endpoints
+    this.app.post('/api/v1/sync/missed-calls', (req: Request, res: Response) => {
+      const { missedCalls } = req.body;
+      
+      logger.info('Missed calls sync request', {
+        count: missedCalls?.length || 0,
+        ip: req.ip,
+        userAgent: req.get('User-Agent')
+      });
+
+      res.json({
+        success: true,
+        data: {
+          synced: missedCalls?.length || 0,
+          timestamp: new Date().toISOString()
         },
         gdpr: {
           dataProcessingBasis: 'legitimate_interest',
-          retentionPeriod: '24 hours for security monitoring',
+          retentionPeriod: '24 hours',
           rightsInformation: config.gdpr.urls.privacyPolicy
         }
       });
-    }
-  });
-}
+    });
+
+    this.app.post('/api/v1/sync/sms-sent', (req: Request, res: Response) => {
+      const { smsData } = req.body;
+      
+      logger.info('SMS sent sync request', {
+        count: smsData?.length || 0,
+        ip: req.ip,
+        userAgent: req.get('User-Agent')
+      });
+
+      res.json({
+        success: true,
+        data: {
+          synced: smsData?.length || 0,
+          timestamp: new Date().toISOString()
+        },
+        gdpr: {
+          dataProcessingBasis: 'legitimate_interest',
+          retentionPeriod: '24 hours',
+          rightsInformation: config.gdpr.urls.privacyPolicy
+        }
+      });
+    });
+
+    // Status endpoint
+    this.app.get('/api/v1/status', (req: Request, res: Response) => {
+      res.json({
+        success: true,
+        data: {
+          server: 'ServiceText Pro Backend',
+          status: 'operational',
+          features: {
+            gdprCompliance: config.gdpr.enabled,
+            bulgarianSupport: true,
+            aiConversations: config.features.aiConversations,
+            multiPlatformMessaging: true
+          }
+        },
+        gdpr: {
+          dataProcessingBasis: 'legitimate_interest',
+          retentionPeriod: 'Not applicable for status information',
+          rightsInformation: config.gdpr.urls.privacyPolicy
+        }
+      });
+    });
+
+    // 404 handler for API routes
+    this.app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+      if (!res.headersSent) {
+        res.status(404).json({
+          success: false,
+          error: {
+            code: 'ENDPOINT_NOT_FOUND',
+            message: `API endpoint ${req.method} ${req.path} not found`
+          },
+          gdpr: {
+            dataProcessingBasis: 'legitimate_interest',
+            retentionPeriod: '24 hours for security monitoring',
+            rightsInformation: config.gdpr.urls.privacyPolicy
+          }
+        });
+      }
+    });
+  }
 
 /**
  * Initialize error handling with GDPR compliance
@@ -752,8 +654,15 @@ private initializeErrorHandling(): void {
 
   // Handle unhandled promise rejections
   process.on('unhandledRejection', (reason: any, promise: Promise<any>) => {
-    logger.error('Unhandled promise rejection', { reason, promise });
-    process.exit(1);
+    logger.error('Unhandled promise rejection', { 
+      reason: reason?.message || reason?.toString() || 'Unknown reason',
+      stack: reason?.stack,
+      promiseString: promise?.toString()
+    });
+    // Don't exit in development to allow debugging
+    if (process.env.NODE_ENV === 'production') {
+      process.exit(1);
+    }
   });
 }
 
@@ -935,9 +844,15 @@ private initializeTokenCleanup(): void {
 }
 
 // Create and start server
-
-// Create and start server
 const server = new ServiceTextProServer();
 server.start();
+
+// Export getIO function for other controllers to access Socket.IO
+export function getIO(): SocketIOServer {
+  if (!ServiceTextProServer['instance']) {
+    throw new Error('Server not initialized');
+  }
+  return ServiceTextProServer['instance']['io'];
+}
 
 export default server;

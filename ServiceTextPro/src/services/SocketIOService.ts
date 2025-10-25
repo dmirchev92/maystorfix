@@ -1,4 +1,6 @@
 import { io, Socket } from 'socket.io-client';
+import NotificationService from './NotificationService';
+import { AppState } from 'react-native';
 
 interface Message {
   id: string;
@@ -30,13 +32,19 @@ interface Conversation {
 class SocketIOService {
   private static instance: SocketIOService;
   private socket: Socket | null = null;
-  private backendUrl = 'http://192.168.0.129:3000';
+  private backendUrl = 'https://maystorfix.com';
   private messageCallbacks: ((message: Message) => void)[] = [];
   private conversationCallbacks: ((conversation: Conversation) => void)[] = [];
   private typingCallbacks: ((data: { userId: string; isTyping: boolean }) => void)[] = [];
   private readCallbacks: ((data: { messageId: string }) => void)[] = [];
+  private smsConfigCallbacks: ((data: any) => void)[] = [];
+  private notificationService: NotificationService;
+  private currentConversationId: string | null = null;
+  private userId: string | null = null;
 
-  private constructor() {}
+  private constructor() {
+    this.notificationService = NotificationService.getInstance();
+  }
 
   static getInstance(): SocketIOService {
     if (!SocketIOService.instance) {
@@ -97,9 +105,70 @@ class SocketIOService {
     });
 
     // Conversation updated
-    this.socket.on('conversation_updated', (conversation: Conversation) => {
+    this.socket.on('conversations_updated', (conversation: Conversation) => {
       console.log('🔄 Conversation updated:', conversation);
       this.conversationCallbacks.forEach(callback => callback(conversation));
+    });
+
+    // New message notification (for messages in other conversations)
+    this.socket.on('new_message_notification', (data: any) => {
+      console.log('📨 New message notification received (raw):', data);
+      console.log('📱 App state:', AppState.currentState);
+      console.log('📱 Current conversation:', this.currentConversationId);
+      console.log('📱 Message conversation:', data.conversationId);
+
+      // Transform notification payload to Message shape
+      const message: Message = {
+        id: data.messageId || data.id,
+        conversationId: data.conversationId,
+        senderType: data.senderType,
+        senderName: data.senderName,
+        message: data.message,
+        messageType: data.messageType,
+        timestamp: data.timestamp,
+        data: data.data,
+        caseId: data.caseId
+      };
+
+      // Route through callbacks as a fallback (dedupe happens in UI by id)
+      this.messageCallbacks.forEach(callback => callback(message));
+
+      // Show notification only if from customer and not the active conversation or app in background
+      const isAppInBackground = AppState.currentState !== 'active';
+      const isDifferentConversation = message.conversationId !== this.currentConversationId;
+      if ((isAppInBackground || isDifferentConversation) && message.senderType === 'customer') {
+        console.log('📱 Showing notification (notification event):', message.id);
+        this.notificationService.showChatNotification({
+          conversationId: message.conversationId,
+          senderName: data.customerName || message.senderName,
+          message: message.message,
+          timestamp: message.timestamp,
+        });
+        this.notificationService.incrementBadgeCount();
+      } else {
+        console.log('📱 Skipping notification for notification event - active conversation');
+      }
+    });
+
+    // New case assignment
+    this.socket.on('case_assigned', (caseData: any) => {
+      console.log('📋 New case assigned:', caseData);
+      
+      // Show notification for new case assignment
+      this.notificationService.showCaseNotification({
+        caseId: caseData.id,
+        customerName: caseData.customerName || 'New Customer',
+        serviceType: caseData.serviceType || 'Service Request',
+        description: caseData.description || 'New case has been assigned to you',
+        priority: caseData.priority || 'medium',
+      });
+      this.notificationService.incrementBadgeCount();
+    });
+
+    // SMS config updated (real-time sync with marketplace)
+    this.socket.on('sms-config-updated', (data: any) => {
+      console.log('📱 SMS config updated via Socket.IO:', data);
+      this.smsConfigCallbacks.forEach(callback => callback(data));
     });
 
     // User typing
@@ -127,6 +196,10 @@ class SocketIOService {
     console.log('🚪 Joining conversation:', conversationId);
     console.log('🔌 Socket ID:', this.socket.id);
     console.log('🔌 Socket connected:', this.socket.connected);
+    
+    // Track current conversation to prevent notifications for active chat
+    this.currentConversationId = conversationId;
+    
     // Backend expects 'join-conversation' with hyphen, not underscore
     this.socket.emit('join-conversation', conversationId);
   }
@@ -134,7 +207,13 @@ class SocketIOService {
   leaveConversation(conversationId: string) {
     if (!this.socket) return;
     console.log('🚪 Leaving conversation:', conversationId);
-    this.socket.emit('leave_conversation', { conversationId });
+    
+    // Clear current conversation tracking
+    if (this.currentConversationId === conversationId) {
+      this.currentConversationId = null;
+    }
+    // Note: Server does not expose a leave-conversation event currently.
+    // We rely on switching rooms by joining a different conversation and/or disconnecting the socket on logout.
   }
 
   sendMessage(
@@ -215,6 +294,13 @@ class SocketIOService {
     };
   }
 
+  onSMSConfigUpdate(callback: (data: any) => void) {
+    this.smsConfigCallbacks.push(callback);
+    return () => {
+      this.smsConfigCallbacks = this.smsConfigCallbacks.filter(cb => cb !== callback);
+    };
+  }
+
   disconnect() {
     if (this.socket) {
       console.log('🔌 Disconnecting Socket.IO...');
@@ -232,4 +318,5 @@ class SocketIOService {
   }
 }
 
+export { SocketIOService };
 export default SocketIOService;

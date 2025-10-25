@@ -6,7 +6,7 @@ import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
 import config from '../utils/config';
 import logger, { gdprLogger } from '../utils/logger';
-import { SQLiteDatabase } from '../models/SQLiteDatabase';
+import { DatabaseFactory } from '../models/DatabaseFactory';
 import SecurityEnhancementService from './SecurityEnhancementServiceSimple';
 import {
   User,
@@ -35,6 +35,8 @@ export interface RegisterData {
   lastName: string;
   phoneNumber: string;
   serviceCategory?: string;
+  companyName?: string;
+  neighborhood?: string;
   role: UserRole;
   businessId?: string;
   gdprConsents: ConsentType[];
@@ -59,7 +61,7 @@ export class AuthService {
   private readonly jwtExpiresIn: string;
   private readonly jwtRefreshExpiresIn: string;
   private readonly bcryptRounds: number;
-  private readonly database: SQLiteDatabase;
+  private readonly database: any; // DatabaseFactory returns SQLiteDatabase | PostgreSQLDatabase
   private readonly securityService: SecurityEnhancementService;
 
   constructor() {
@@ -68,7 +70,7 @@ export class AuthService {
     this.jwtExpiresIn = config.security.jwt.expiresIn;
     this.jwtRefreshExpiresIn = config.security.jwt.refreshExpiresIn;
     this.bcryptRounds = config.security.bcrypt.rounds;
-    this.database = new SQLiteDatabase();
+    this.database = DatabaseFactory.getDatabase();
     this.securityService = SecurityEnhancementService.getInstance();
   }
 
@@ -134,14 +136,22 @@ export class AuthService {
       // Automatically create a basic service provider profile for tradespeople
       if (savedUser.role === UserRole.TRADESPERSON) {
         try {
+          // Debug logging for registration data
+          logger.info('🔍 Registration data received', {
+            companyName: userData.companyName,
+            serviceCategory: userData.serviceCategory,
+            neighborhood: userData.neighborhood,
+            hasNeighborhood: !!userData.neighborhood
+          });
+
           const defaultProfileData = {
-            businessName: `${savedUser.firstName} ${savedUser.lastName}`,
+            businessName: userData.companyName || `${savedUser.firstName} ${savedUser.lastName}`,
             serviceCategory: userData.serviceCategory || 'handyman', // Use selected category or default
             description: 'Professional service provider. Profile completion pending.',
             experienceYears: 0,
             hourlyRate: 0,
             city: 'София', // Default to Sofia, user can update
-            neighborhood: '',
+            neighborhood: userData.neighborhood || '',
             address: '',
             latitude: null,
             longitude: null,
@@ -152,6 +162,12 @@ export class AuthService {
             isVerified: false,
             isActive: true // Active by default so they appear in marketplace
           };
+
+          logger.info('🔍 Profile data to be saved', {
+            businessName: defaultProfileData.businessName,
+            serviceCategory: defaultProfileData.serviceCategory,
+            neighborhood: defaultProfileData.neighborhood
+          });
 
           await this.database.createOrUpdateProviderProfile(savedUser.id, defaultProfileData);
           

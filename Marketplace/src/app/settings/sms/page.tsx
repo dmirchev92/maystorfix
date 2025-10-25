@@ -14,6 +14,13 @@ interface SMSConfig {
   lastSentTime?: number
   filterKnownContacts: boolean
   processedCalls: number
+  userChatLinks?: {
+    [userId: string]: {
+      link: string
+      token: string
+      expiresAt: number
+    }
+  }
 }
 
 interface SMSStats {
@@ -23,7 +30,7 @@ interface SMSStats {
 }
 
 export default function SMSSettingsPage() {
-  const { user, isAuthenticated } = useAuth()
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth()
   const router = useRouter()
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -38,7 +45,27 @@ export default function SMSSettingsPage() {
   const [previewText, setPreviewText] = useState('')
   const [stats, setStats] = useState<SMSStats>({ todayCount: 0, thisHourCount: 0, totalCount: 0 })
 
+  // Update preview when message text changes
   useEffect(() => {
+    if (messageText && config.userChatLinks && user?.id) {
+      const userLink = config.userChatLinks[user.id]
+      if (userLink && userLink.link) {
+        const preview = messageText.replace('[chat_link]', userLink.link)
+        setPreviewText(preview)
+      } else {
+        setPreviewText(messageText)
+      }
+    } else {
+      setPreviewText(messageText)
+    }
+  }, [messageText, config.userChatLinks, user?.id])
+
+  useEffect(() => {
+    // Don't redirect while auth is still loading
+    if (authLoading) {
+      return
+    }
+
     if (!isAuthenticated) {
       router.push('/auth/login')
       return
@@ -50,14 +77,14 @@ export default function SMSSettingsPage() {
     }
 
     loadSMSConfig()
-  }, [isAuthenticated, user, router])
+  }, [isAuthenticated, authLoading, user, router])
 
   const loadSMSConfig = async () => {
     try {
       setLoading(true)
       
       // Load SMS configuration from backend
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://192.168.0.129:3000/api/v1'}/sms/config`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1'}/sms/config`, {
         headers: {
           'Authorization': `Bearer ${localStorage.getItem('auth_token')}`,
           'Content-Type': 'application/json'
@@ -66,10 +93,36 @@ export default function SMSSettingsPage() {
 
       if (response.ok) {
         const result = await response.json()
+        console.log('🔍 SMS Config loaded:', result)
+        console.log('🔍 User ID:', user?.id)
+        console.log('🔍 Config userChatLinks:', result.data?.config?.userChatLinks)
+        
         if (result.success) {
           setConfig(result.data.config)
           setMessageText(result.data.config.message)
-          setPreviewText(result.data.preview || result.data.config.message)
+          
+          // Replace [chat_link] with actual link for preview (same logic as mobile app)
+          let preview = result.data.config.message
+          console.log('🔍 Original message:', preview)
+          
+          if (result.data.config.userChatLinks && user?.id) {
+            console.log('🔍 Looking for user chat link...')
+            const userLink = result.data.config.userChatLinks[user.id]
+            console.log('🔍 User link object:', userLink)
+            
+            if (userLink && userLink.link) {
+              preview = preview.replace('[chat_link]', userLink.link)
+              console.log('✅ Replaced [chat_link] with actual link:', userLink.link)
+              console.log('✅ Preview text:', preview)
+            } else {
+              console.log('⚠️ No chat link found for user:', user.id)
+              console.log('⚠️ Available user IDs:', Object.keys(result.data.config.userChatLinks))
+            }
+          } else {
+            console.log('⚠️ No userChatLinks in config or no user ID')
+          }
+          
+          setPreviewText(preview)
           setStats(result.data.stats || { todayCount: 0, thisHourCount: 0, totalCount: 0 })
         }
       } else {
@@ -86,7 +139,7 @@ export default function SMSSettingsPage() {
     try {
       setSaving(true)
       
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://192.168.0.129:3000/api/v1'}/sms/config`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1'}/sms/config`, {
         method: 'PUT',
         headers: {
           'Authorization': `Bearer ${localStorage.getItem('auth_token')}`,
@@ -144,7 +197,7 @@ export default function SMSSettingsPage() {
         return
       }
 
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://192.168.0.129:3000/api/v1'
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1'
       const fullUrl = `${apiUrl}/chat/tokens/regenerate`
       console.log('🔗 Making request to:', fullUrl)
       
@@ -208,7 +261,7 @@ export default function SMSSettingsPage() {
     try {
       setSaving(true)
       
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://192.168.0.129:3000/api/v1'}/sms/history/clear`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1'}/sms/history/clear`, {
         method: 'DELETE',
         headers: {
           'Authorization': `Bearer ${localStorage.getItem('auth_token')}`,

@@ -17,6 +17,8 @@ import SettingsScreen from '../screens/SettingsScreen';
 import ReferralDashboardScreen from '../screens/ReferralDashboardScreen';
 import EditProfileScreen from '../screens/EditProfileScreen';
 import ChangePasswordScreen from '../screens/ChangePasswordScreen';
+import CasesScreen from '../screens/CasesScreen';
+import DashboardScreen from '../screens/DashboardScreen';
 
 
 // Import components
@@ -42,6 +44,13 @@ function MainTabNavigator() {
           backgroundColor: '#ffffff',
           borderTopWidth: 1,
           borderTopColor: '#e0e0e0',
+          paddingBottom: 8,
+          paddingTop: 8,
+          height: 65,
+          position: 'absolute',
+          bottom: 0,
+          left: 0,
+          right: 0,
         },
         headerShown: false,
       }}
@@ -53,6 +62,26 @@ function MainTabNavigator() {
           tabBarLabel: 'Табло',
           tabBarIcon: ({ color, size }: { color: string; size: number }) => (
             <Text style={{ color, fontSize: size }}>🏠</Text>
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="Cases"
+        component={CasesScreen}
+        options={{
+          tabBarLabel: 'Заявки',
+          tabBarIcon: ({ color, size }: { color: string; size: number }) => (
+            <Text style={{ color, fontSize: size }}>📋</Text>
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="IncomeDashboard"
+        component={DashboardScreen}
+        options={{
+          tabBarLabel: 'Табло',
+          tabBarIcon: ({ color, size }: { color: string; size: number }) => (
+            <Text style={{ color, fontSize: size }}>📊</Text>
           ),
         }}
       />

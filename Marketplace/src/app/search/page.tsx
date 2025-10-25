@@ -1,12 +1,12 @@
 'use client'
 
+export const dynamic = 'force-dynamic'
+
 import { useState, useEffect } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { useAuth } from '@/contexts/AuthContext'
-import { useChatWidget } from '@/contexts/ChatWidgetContext'
 import { Header } from '@/components/Header'
 import UnifiedCaseModal from '@/components/UnifiedCaseModal'
-import ChatWidget from '@/components/ChatWidget'
 import { Footer } from '@/components/Footer'
 import { apiClient } from '@/lib/api'
 import { sofiaNeighborhoods } from '@/components/NeighborhoodSelect'
@@ -32,7 +32,6 @@ export default function SearchPage() {
   const searchParams = useSearchParams()
   const router = useRouter()
   const { user } = useAuth()
-  const { openWithProvider } = useChatWidget()
   const [providers, setProviders] = useState<ServiceProvider[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -258,24 +257,45 @@ export default function SearchPage() {
     return stars.join('')
   }
 
-  const handleStartChat = (provider: ServiceProvider) => {
-    // Open ChatWidget with this provider
-    // Handle both camelCase and snake_case field names
-    const businessName = provider.business_name || (provider as any).businessName
-    const firstName = provider.first_name || (provider as any).firstName
-    const lastName = provider.last_name || (provider as any).lastName
-    
-    const providerName = businessName || `${firstName || ''} ${lastName || ''}`.trim() || 'Специалист'
-    
-    console.log('🔵 Search - Opening chat with provider:', {
-      id: provider.id,
-      name: providerName,
-      provider: provider,
-      businessName,
-      firstName,
-      lastName
-    })
-    openWithProvider(provider.id, providerName)
+  const handleStartChat = async (provider: ServiceProvider) => {
+    try {
+      // Get provider name
+      const businessName = provider.business_name || (provider as any).businessName
+      const firstName = provider.first_name || (provider as any).firstName
+      const lastName = provider.last_name || (provider as any).lastName
+      const providerName = businessName || `${firstName || ''} ${lastName || ''}`.trim() || 'Специалист'
+      
+      // Use NEW Chat API V2
+      const response = await apiClient.createConversationV2({
+        providerId: provider.id,
+        customerName: user?.firstName + ' ' + user?.lastName || 'Customer',
+        customerEmail: user?.email || '',
+        customerPhone: user?.phoneNumber || ''
+      })
+      
+      console.log('🔗 Chat API V2 - Response:', response.data)
+      
+      if (response.data?.success) {
+        // NEW API returns: { success: true, data: { conversation: { id: "...", ... } } }
+        const conversation = response.data.data?.conversation
+        
+        if (conversation?.id) {
+          console.log('✅ Got conversation ID:', conversation.id)
+          // Redirect to chat page with conversation ID
+          router.push(`/chat?conversation=${conversation.id}`)
+        } else {
+          console.error('❌ No conversation in response:', response.data)
+          router.push('/chat')
+        }
+      } else {
+        // Fallback to chat page
+        router.push('/chat')
+      }
+    } catch (error) {
+      console.error('Error creating conversation:', error)
+      // Fallback to chat page
+      router.push('/chat')
+    }
   }
 
   const handleCreateCase = (provider: ServiceProvider) => {
@@ -290,6 +310,7 @@ export default function SearchPage() {
       // Prepare case data based on assignment type
       const caseData = {
         ...formData,
+        customerId: user?.id, // Add customer ID
         // Only include provider info if assignment type is 'specific'
         providerId: formData.assignmentType === 'specific' ? selectedProvider?.id : null,
         providerName: formData.assignmentType === 'specific' 
@@ -607,18 +628,23 @@ export default function SearchPage() {
                         >
                           Виж повече
                         </a>
-                        <button
-                          onClick={() => handleCreateCase(provider)}
-                          className="bg-purple-600/80 text-white py-2 px-4 rounded-md hover:bg-purple-600 transition-colors text-sm font-medium"
-                        >
-                          Заявка
-                        </button>
-                        <button
-                          onClick={() => handleStartChat(provider)}
-                          className="bg-indigo-600/80 text-white py-2 px-4 rounded-md hover:bg-indigo-600 transition-colors text-sm font-medium"
-                        >
-                          Чат
-                        </button>
+                        {/* Hide Заявка and Чат buttons if viewing own profile */}
+                        {user?.id !== provider.id && (
+                          <>
+                            <button
+                              onClick={() => handleCreateCase(provider)}
+                              className="bg-purple-600/80 text-white py-2 px-4 rounded-md hover:bg-purple-600 transition-colors text-sm font-medium"
+                            >
+                              Заявка
+                            </button>
+                            <button
+                              onClick={() => handleStartChat(provider)}
+                              className="bg-indigo-600/80 text-white py-2 px-4 rounded-md hover:bg-indigo-600 transition-colors text-sm font-medium"
+                            >
+                              Чат
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -667,9 +693,6 @@ export default function SearchPage() {
           mode="direct"
         />
       )}
-
-      {/* Chat Widget */}
-      <ChatWidget />
     </div>
   )
 }

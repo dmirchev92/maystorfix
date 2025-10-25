@@ -1,4 +1,4 @@
-import { SQLiteDatabase } from '../models/SQLiteDatabase';
+import { DatabaseFactory } from '../models/DatabaseFactory';
 import logger from '../utils/logger';
 import { v4 as uuidv4 } from 'uuid';
 import NotificationService from './NotificationService';
@@ -33,11 +33,11 @@ interface ReviewStats {
 }
 
 export class ReviewService {
-  private db: SQLiteDatabase;
+  private db: any; // DatabaseFactory returns SQLiteDatabase | PostgreSQLDatabase
   private notificationService: NotificationService;
 
   constructor() {
-    this.db = new SQLiteDatabase();
+    this.db = DatabaseFactory.getDatabase();
     this.notificationService = new NotificationService();
     this.initializeReviewTables();
   }
@@ -62,14 +62,14 @@ export class ReviewService {
             timeliness INTEGER CHECK (timeliness >= 1 AND timeliness <= 5),
             value_for_money INTEGER CHECK (value_for_money >= 1 AND value_for_money <= 5),
             would_recommend INTEGER DEFAULT 1,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (case_id) REFERENCES marketplace_service_cases(id),
             FOREIGN KEY (customer_id) REFERENCES users(id),
             FOREIGN KEY (provider_id) REFERENCES users(id),
             UNIQUE(case_id, customer_id, provider_id)
           )
-        `, (err) => {
+        `, (err: Error | null) => {
           if (err) reject(err);
           else resolve();
         });
@@ -79,8 +79,8 @@ export class ReviewService {
       await new Promise<void>((resolve, reject) => {
         this.db.db.run(`
           CREATE INDEX IF NOT EXISTS idx_reviews_provider 
-          ON case_reviews(provider_id, created_at DESC)
-        `, (err) => {
+          ON case_reviews(provider_id, created_at)
+        `, (err: Error | null) => {
           if (err) reject(err);
           else resolve();
         });
@@ -89,8 +89,8 @@ export class ReviewService {
       await new Promise<void>((resolve, reject) => {
         this.db.db.run(`
           CREATE INDEX IF NOT EXISTS idx_reviews_customer 
-          ON case_reviews(customer_id, created_at DESC)
-        `, (err) => {
+          ON case_reviews(customer_id, created_at)
+        `, (err: Error | null) => {
           if (err) reject(err);
           else resolve();
         });
@@ -124,7 +124,7 @@ export class ReviewService {
           `SELECT id FROM marketplace_service_cases 
            WHERE id = ? AND customer_id = ? AND provider_id = ? AND status = 'completed'`,
           [reviewData.caseId, reviewData.customerId, reviewData.providerId],
-          (err, row) => {
+          (err: Error | null, row: any) => {
             if (err) reject(err);
             else resolve(!!row);
           }
@@ -140,7 +140,7 @@ export class ReviewService {
         this.db.db.get(
           'SELECT id, created_at FROM case_reviews WHERE case_id = ? AND customer_id = ? AND provider_id = ?',
           [reviewData.caseId, reviewData.customerId, reviewData.providerId],
-          (err, row) => {
+          (err: Error | null, row: any) => {
             if (err) reject(err);
             else resolve(row);
           }
@@ -184,7 +184,7 @@ export class ReviewService {
             now,
             now
           ],
-          function(err) {
+          function(err: Error | null) {
             if (err) reject(err);
             else resolve();
           }
@@ -221,7 +221,7 @@ export class ReviewService {
         this.db.db.get(
           'SELECT COUNT(*) as count FROM case_reviews WHERE provider_id = ?',
           [providerId],
-          (err, row: any) => {
+          (err: Error | null, row: any) => {
             if (err) reject(err);
             else resolve(row?.count || 0);
           }
@@ -238,7 +238,7 @@ export class ReviewService {
            ORDER BY r.created_at DESC
            LIMIT ? OFFSET ?`,
           [providerId, limit, offset],
-          (err, rows: any[]) => {
+          (err: Error | null, rows: any[]) => {
             if (err) reject(err);
             else resolve(rows || []);
           }
@@ -268,11 +268,11 @@ export class ReviewService {
             AVG(communication) as avg_communication,
             AVG(timeliness) as avg_timeliness,
             AVG(value_for_money) as avg_value_for_money,
-            AVG(CAST(would_recommend AS FLOAT)) as recommendation_rate
+            AVG(CASE WHEN would_recommend THEN 1 ELSE 0 END) as recommendation_rate
            FROM case_reviews 
            WHERE provider_id = ?`,
           [providerId],
-          (err, row) => {
+          (err: Error | null, row: any) => {
             if (err) reject(err);
             else resolve(row);
           }
@@ -287,7 +287,7 @@ export class ReviewService {
            WHERE provider_id = ? 
            GROUP BY rating`,
           [providerId],
-          (err, rows: any[]) => {
+          (err: Error | null, rows: any[]) => {
             if (err) reject(err);
             else {
               const distribution: { [key: number]: number } = {};
@@ -333,7 +333,7 @@ export class ReviewService {
            LEFT JOIN case_reviews r ON c.id = r.case_id AND r.customer_id = ?
            WHERE c.id = ?`,
           [customerId, customerId, caseId],
-          (err, row) => {
+          (err: Error | null, row: any) => {
             if (err) reject(err);
             else resolve(row);
           }
@@ -363,7 +363,7 @@ export class ReviewService {
              AND r.id IS NULL
            ORDER BY c.completed_at DESC`,
           [customerId, customerId],
-          (err, rows) => {
+          (err: Error | null, rows: any[]) => {
             if (err) reject(err);
             else resolve(rows || []);
           }
@@ -404,7 +404,7 @@ export class ReviewService {
            SET rating = ?, total_reviews = ?, updated_at = datetime('now')
            WHERE user_id = ?`,
           [stats.averageRating, stats.totalReviews, providerId],
-          function(err) {
+          function(err: Error | null) {
             if (err) reject(err);
             else resolve();
           }

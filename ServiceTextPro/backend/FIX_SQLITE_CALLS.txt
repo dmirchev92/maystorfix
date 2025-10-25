@@ -1,0 +1,37 @@
+# Complete list of SQLite calls to fix in caseController.ts
+
+## Already Fixed (2):
+- getCaseStats() - Lines 1033-1059 ✅
+- getCasesWithFilters() - Lines 952-987 ✅
+
+## To Fix (26 remaining):
+
+### Critical Functions (Dashboard/Core):
+1. getProviderCases() - Line 249
+2. acceptCase() - Lines 303, 320
+3. declineCase() - Lines 410, 433, 456, 473
+4. undeclineCase() - Line 549
+5. getDeclinedCases() - Line 591
+6. getAvailableCases() - Line 634
+7. completeCase() - Lines 694, 711, 725
+8. getCase() - Line 818
+
+### Income Functions:
+9. getIncomeStats() - Lines 1275, 1287, 1302, 1323
+10. getIncomeTransactions() - Line 1395
+11. getIncomeTransactionsByMethod() - Line 1448
+12. updateIncomeTransaction() - Line 1504
+13. getIncomeYears() - Line 1559
+
+### Other Functions:
+14. getSmartMatches() - Line 1120
+15. updateCaseStatus() - Lines 1628, 1646, 1663
+
+## Strategy:
+Since there are 26 calls spread across the file, I'll create a completely refactored version
+of each function and apply them systematically using multi_edit.
+
+Priority order:
+1. Critical dashboard functions first (getProviderCases, acceptCase, declineCase, completeCase, getCase)
+2. Income tracking functions
+3. Utility functions

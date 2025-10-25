@@ -245,14 +245,14 @@ const EditProfileScreen: React.FC = () => {
         
         // Try to load provider profile for additional fields
         try {
-          const providerResponse = await fetch(`http://192.168.0.129:3000/api/v1/marketplace/providers/${userData.id}`, {
+          const providerResponse = await fetch(`https://maystorfix.com/api/v1/marketplace/providers/${userData.id}`, {
             headers: {
               'Authorization': `Bearer ${await getStoredToken()}`,
             },
           });
           
           if (providerResponse.ok) {
-            const providerResult = await providerResponse.json();
+            const providerResult: any = await providerResponse.json();
             const providerData = providerResult.data;
             
             setProfileData({
@@ -385,7 +385,7 @@ const EditProfileScreen: React.FC = () => {
       const userData: any = response.data?.user || response.data;
 
       // Upload image
-      const uploadResponse = await fetch('http://192.168.0.129:3000/api/v1/uploads/image', {
+      const uploadResponse = await fetch('https://maystorfix.com/api/v1/uploads/image', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -398,10 +398,10 @@ const EditProfileScreen: React.FC = () => {
         }),
       });
 
-      const uploadResult = await uploadResponse.json();
+      const uploadResult: any = await uploadResponse.json();
 
       if (uploadResult.success) {
-        const baseUrl = 'http://192.168.0.129:3000';
+        const baseUrl = 'https://maystorfix.com';
         const imageUrl = `${baseUrl}${uploadResult.data.url}`;
         setProfileData({ ...profileData, profileImageUrl: imageUrl });
         setSuccess('✅ Снимката е качена успешно!');
@@ -461,7 +461,7 @@ const EditProfileScreen: React.FC = () => {
       const response = await ApiService.getInstance().getCurrentUser();
       const userData: any = response.data?.user || response.data;
 
-      const uploadResponse = await fetch('http://192.168.0.129:3000/api/v1/uploads/image', {
+      const uploadResponse = await fetch('https://maystorfix.com/api/v1/uploads/image', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -474,10 +474,10 @@ const EditProfileScreen: React.FC = () => {
         }),
       });
 
-      const uploadResult = await uploadResponse.json();
+      const uploadResult: any = await uploadResponse.json();
 
       if (uploadResult.success) {
-        const baseUrl = 'http://192.168.0.129:3000';
+        const baseUrl = 'https://maystorfix.com';
         const imageUrl = `${baseUrl}${uploadResult.data.url}`;
         setGalleryImages([...galleryImages, imageUrl]);
         setSuccess('✅ Снимката е качена успешно! Не забравяйте да запазите промените.');
@@ -537,7 +537,7 @@ const EditProfileScreen: React.FC = () => {
         gallery: galleryImages
       };
 
-      const updateResponse = await fetch('http://192.168.0.129:3000/api/v1/marketplace/providers/profile', {
+      const updateResponse = await fetch('https://maystorfix.com/api/v1/marketplace/providers/profile', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -546,7 +546,7 @@ const EditProfileScreen: React.FC = () => {
         body: JSON.stringify(payload),
       });
 
-      const result = await updateResponse.json();
+      const result: any = await updateResponse.json();
 
       if (result.success) {
         setSuccess('✅ Профилът е актуализиран успешно!');

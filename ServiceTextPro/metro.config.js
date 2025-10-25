@@ -19,7 +19,6 @@ const config = {
     ],
   },
   server: {
-    host: '192.168.0.129',
     port: 8081,
   },
 };

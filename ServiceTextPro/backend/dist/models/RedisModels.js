@@ -64,7 +64,6 @@ class RedisDatabase {
             port: config_1.default.database.redis.port,
             password: config_1.default.database.redis.password,
             db: config_1.default.database.redis.db,
-            retryDelayOnFailover: 100,
             maxRetriesPerRequest: 3,
             lazyConnect: true,
             keepAlive: 30000,

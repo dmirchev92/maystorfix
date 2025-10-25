@@ -12,6 +12,8 @@ export interface RegisterData {
     lastName: string;
     phoneNumber: string;
     serviceCategory?: string;
+    companyName?: string;
+    neighborhood?: string;
     role: UserRole;
     businessId?: string;
     gdprConsents: ConsentType[];
@@ -34,6 +36,7 @@ export declare class AuthService {
     private readonly jwtRefreshExpiresIn;
     private readonly bcryptRounds;
     private readonly database;
+    private readonly securityService;
     constructor();
     register(userData: RegisterData): Promise<{
         user: User;
@@ -55,6 +58,8 @@ export declare class AuthService {
     private calculateDataRetentionDate;
     sanitizeUser(user: User): User;
     private parseExpirationTime;
+    private maskEmail;
+    private maskIP;
     private findUserByEmail;
     findUserById(id: string): Promise<User | null>;
     private saveUser;

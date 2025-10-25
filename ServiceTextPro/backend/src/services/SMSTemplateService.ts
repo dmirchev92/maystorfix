@@ -3,6 +3,7 @@
 
 import { ChatTokenService } from './ChatTokenService';
 import logger from '../utils/logger';
+import config from '../utils/config';
 
 export interface SMSTemplate {
   id: string;
@@ -25,9 +26,9 @@ export class SMSTemplateService {
   private readonly chatTokenService: ChatTokenService;
   private readonly baseUrl: string;
 
-  constructor(baseUrl: string = 'http://192.168.0.129:3002') {
+  constructor(baseUrl?: string) {
     this.chatTokenService = new ChatTokenService();
-    this.baseUrl = baseUrl;
+    this.baseUrl = baseUrl || process.env.FRONTEND_URL || 'https://maystorfix.com';
   }
 
   /**

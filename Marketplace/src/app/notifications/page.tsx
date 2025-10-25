@@ -47,7 +47,21 @@ export default function NotificationsPage() {
         // Backend returns { data: { notifications: [...], pagination: {...} } }
         const notificationsData = response.data.data?.notifications || []
         console.log('🔔 Notifications data:', notificationsData)
-        setNotifications(notificationsData)
+        
+        // Sort by created_at DESC to ensure newest first (safety measure)
+        const sortedNotifications = [...notificationsData].sort((a, b) => {
+          const dateA = new Date(a.created_at).getTime()
+          const dateB = new Date(b.created_at).getTime()
+          return dateB - dateA // DESC order (newest first)
+        })
+        
+        console.log('🔔 Sorted notifications (newest first):', sortedNotifications.map(n => ({
+          id: n.id.substring(0, 8),
+          created_at: n.created_at,
+          title: n.title
+        })))
+        
+        setNotifications(sortedNotifications)
       } else {
         console.error('🔔 API returned unsuccessful response:', response.data)
         setError('Грешка при зареждането на известията')
@@ -174,22 +188,41 @@ export default function NotificationsPage() {
   }
 
   const formatDate = (dateString: string) => {
-    const date = new Date(dateString)
-    const now = new Date()
-    const diffInHours = (now.getTime() - date.getTime()) / (1000 * 60 * 60)
-
-    if (diffInHours < 1) {
-      const diffInMinutes = Math.floor(diffInHours * 60)
-      return `преди ${diffInMinutes} мин`
-    } else if (diffInHours < 24) {
-      return `преди ${Math.floor(diffInHours)} ч`
-    } else {
-      return date.toLocaleDateString('bg-BG', {
-        day: 'numeric',
-        month: 'short',
-        hour: '2-digit',
-        minute: '2-digit'
-      })
+    try {
+      const date = new Date(dateString)
+      const now = new Date()
+      
+      // Check if date is valid
+      if (isNaN(date.getTime())) {
+        console.error('Invalid date:', dateString)
+        return 'Невалидна дата'
+      }
+      
+      // Always show date and time in Bulgaria timezone (GMT+3)
+      const isToday = date.toDateString() === now.toDateString()
+      const isThisYear = date.getFullYear() === now.getFullYear()
+      
+      if (isToday) {
+        // Today: show only time in Bulgaria timezone
+        return date.toLocaleTimeString('bg-BG', {
+          hour: '2-digit',
+          minute: '2-digit',
+          timeZone: 'Europe/Sofia'
+        })
+      } else {
+        // Other days: show date and time in Bulgaria timezone
+        return date.toLocaleString('bg-BG', {
+          day: 'numeric',
+          month: 'short',
+          year: isThisYear ? undefined : 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          timeZone: 'Europe/Sofia'
+        })
+      }
+    } catch (error) {
+      console.error('Error formatting date:', error, dateString)
+      return 'Невалидна дата'
     }
   }
 

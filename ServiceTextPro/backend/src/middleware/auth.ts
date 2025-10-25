@@ -4,7 +4,7 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import config from '../utils/config';
-import { SQLiteDatabase } from '../models/SQLiteDatabase';
+import { DatabaseFactory } from '../models/DatabaseFactory';
 import { ServiceTextProError, JWTPayload } from '../types';
 
 // Extend Request interface to include user
@@ -31,7 +31,7 @@ declare global {
   }
 }
 
-const database = new SQLiteDatabase();
+const database = DatabaseFactory.getDatabase();
 
 export const authenticateToken = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {

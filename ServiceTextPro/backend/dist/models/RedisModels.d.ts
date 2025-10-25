@@ -1,4 +1,4 @@
-import { User, ConversationState, MessagePlatform } from '../types';
+import { User, MessagePlatform } from '../types';
 export interface CachedUser {
     id: string;
     email: string;

@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // API Configuration
-const API_BASE_URL = 'http://192.168.0.129:3000/api/v1';
+const API_BASE_URL = 'https://maystorfix.com/api/v1';
 const API_TIMEOUT = 10000;
 
 // Types
@@ -29,8 +29,10 @@ export class ApiService {
   private static instance: ApiService;
   private authToken: string | null = null;
 
+  private tokenLoaded: Promise<void>;
+
   private constructor() {
-    this.loadAuthToken();
+    this.tokenLoaded = this.loadAuthToken();
   }
 
   public static getInstance(): ApiService {
@@ -66,8 +68,12 @@ export class ApiService {
     options: RequestInit = {}
   ): Promise<APIResponse<T>> {
     try {
+      // Ensure token is loaded before making request
+      await this.tokenLoaded;
+      
       const url = `${API_BASE_URL}${endpoint}`;
       console.log('makeRequest - URL:', url);
+      console.log('makeRequest - Auth token present:', !!this.authToken);
       const headers: any = {
         'Content-Type': 'application/json',
         ...options.headers,
@@ -75,6 +81,8 @@ export class ApiService {
 
       if (this.authToken) {
         headers.Authorization = `Bearer ${this.authToken}`;
+      } else {
+        console.warn('⚠️ makeRequest - No auth token available for:', endpoint);
       }
 
       const response = await fetch(url, {
@@ -159,6 +167,8 @@ export class ApiService {
     lastName: string;
     phoneNumber: string;
     serviceCategory?: string;
+    companyName?: string;
+    neighborhood?: string;
     role: 'tradesperson';
     gdprConsents?: string[];
   }): Promise<APIResponse<{ user: User; tokens: any }>> {
@@ -214,7 +224,14 @@ export class ApiService {
     conversationType: 'phone' | 'marketplace'
   ): Promise<APIResponse> {
     console.log('📱 ApiService - Getting messages for conversation:', conversationId, 'type:', conversationType);
-    return this.makeRequest(`/chat/unified/${conversationId}/messages?conversationType=${conversationType}`);
+    
+    if (conversationType === 'marketplace') {
+      // Use marketplace endpoint
+      return this.makeRequest(`/chat/conversations/${conversationId}/messages`);
+    } else {
+      // Use phone/unified endpoint
+      return this.makeRequest(`/chat/unified/${conversationId}/messages?conversationType=${conversationType}`);
+    }
   }
 
   public async sendMessage(conversationId: string, messageData: {
@@ -318,6 +335,129 @@ export class ApiService {
     return this.makeRequest(`/chat/conversations/${conversationId}/close`, {
       method: 'POST',
     });
+  }
+
+  // Case Management Methods
+  public async getCasesWithFilters(filters: {
+    status?: string;
+    category?: string;
+    city?: string;
+    neighborhood?: string;
+    providerId?: string;
+    customerId?: string;
+    onlyUnassigned?: string;
+    excludeDeclinedBy?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<APIResponse> {
+    console.log('📋 ApiService - Getting cases with filters:', filters);
+    const params = new URLSearchParams();
+    Object.entries(filters).forEach(([key, value]) => {
+      if (value !== undefined && value !== null) {
+        params.append(key, value.toString());
+      }
+    });
+    const url = `/cases?${params.toString()}`;
+    console.log('📋 ApiService - Request URL:', url);
+    const response = await this.makeRequest(url);
+    console.log('📋 ApiService - Cases response:', {
+      success: response.success,
+      hasData: !!response.data,
+      dataKeys: response.data ? Object.keys(response.data) : [],
+      casesCount: response.data?.cases?.length || 0
+    });
+    return response;
+  }
+
+  public async getCaseStats(providerId?: string): Promise<APIResponse> {
+    console.log('📊 ApiService - Getting case stats for provider:', providerId);
+    const params = providerId ? `?providerId=${providerId}` : '';
+    return this.makeRequest(`/cases/stats${params}`);
+  }
+
+  public async acceptCase(caseId: string, providerId: string, providerName: string): Promise<APIResponse> {
+    console.log('✅ ApiService - Accepting case:', caseId, 'by provider:', providerId, providerName);
+    const response = await this.makeRequest(`/cases/${caseId}/accept`, {
+      method: 'POST',
+      body: JSON.stringify({ providerId, providerName }),
+    });
+    console.log('✅ ApiService - Accept case response:', response);
+    return response;
+  }
+
+  public async declineCase(caseId: string, providerId: string, reason?: string): Promise<APIResponse> {
+    console.log('🚫 ApiService - Declining case:', caseId, 'by provider:', providerId, 'reason:', reason);
+    const response = await this.makeRequest(`/cases/${caseId}/decline`, {
+      method: 'POST',
+      body: JSON.stringify({ providerId, reason }),
+    });
+    console.log('🚫 ApiService - Decline case response:', response);
+    return response;
+  }
+
+  public async undeclineCase(caseId: string, providerId: string): Promise<APIResponse> {
+    console.log('✅ ApiService - Un-declining case:', caseId);
+    return this.makeRequest(`/cases/${caseId}/undecline`, {
+      method: 'POST',
+      body: JSON.stringify({ providerId }),
+    });
+  }
+
+  public async getDeclinedCases(providerId: string): Promise<APIResponse> {
+    console.log('🚫 ApiService - Getting declined cases for provider:', providerId);
+    return this.makeRequest(`/cases/declined/${providerId}`);
+  }
+
+  public async completeCase(caseId: string, completionNotes?: string, income?: {
+    amount: number;
+    paymentMethod?: string;
+    notes?: string;
+  }): Promise<APIResponse> {
+    console.log('🏁 ApiService - Completing case:', caseId, 'notes:', completionNotes, 'income:', income);
+    const response = await this.makeRequest(`/cases/${caseId}/complete`, {
+      method: 'POST',
+      body: JSON.stringify({ completionNotes, income }),
+    });
+    console.log('🏁 ApiService - Complete case response:', response);
+    return response;
+  }
+
+  public async updateCaseStatus(caseId: string, status: string, message?: string): Promise<APIResponse> {
+    console.log('📋 ApiService - Updating case status:', caseId, status);
+    return this.makeRequest(`/cases/${caseId}/status`, {
+      method: 'PUT',
+      body: JSON.stringify({ status, message }),
+    });
+  }
+
+  public async getCase(caseId: string): Promise<APIResponse> {
+    console.log('📋 ApiService - Getting case:', caseId);
+    return this.makeRequest(`/cases/${caseId}`);
+  }
+
+  // Income/Dashboard methods
+  public async getIncomeStats(providerId: string, startDate?: string, endDate?: string): Promise<APIResponse> {
+    console.log('💰 ApiService - Getting income stats for provider:', providerId);
+    const params = new URLSearchParams();
+    if (startDate) params.append('startDate', startDate);
+    if (endDate) params.append('endDate', endDate);
+    const queryString = params.toString();
+    return this.makeRequest(`/income/provider/${providerId}${queryString ? `?${queryString}` : ''}`);
+  }
+
+  public async getIncomeYears(providerId: string): Promise<APIResponse> {
+    console.log('📅 ApiService - Getting income years for provider:', providerId);
+    return this.makeRequest(`/income/provider/${providerId}/years`);
+  }
+
+  public async getIncomeTransactions(providerId: string): Promise<APIResponse> {
+    console.log('💵 ApiService - Getting income transactions for provider:', providerId);
+    return this.makeRequest(`/income/provider/${providerId}/transactions`);
+  }
+
+  public async getIncomeTransactionsByMethod(providerId: string, paymentMethod: string): Promise<APIResponse> {
+    console.log('💳 ApiService - Getting income transactions by method:', paymentMethod);
+    return this.makeRequest(`/income/provider/${providerId}/method/${encodeURIComponent(paymentMethod)}`);
   }
 }
 

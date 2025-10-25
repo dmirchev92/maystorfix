@@ -4,7 +4,7 @@
 import crypto from 'crypto';
 import { Request } from 'express';
 import logger from '../utils/logger';
-import { SQLiteDatabase } from '../models/SQLiteDatabase';
+import { DatabaseFactory } from '../models/DatabaseFactory';
 
 export interface SecurityThreat {
   id: string;
@@ -47,7 +47,7 @@ export interface SecurityAlert {
 
 export class SecurityEnhancementService {
   private static instance: SecurityEnhancementService;
-  private database: SQLiteDatabase;
+  private database: any; // DatabaseFactory returns SQLiteDatabase | PostgreSQLDatabase
   
   // Advanced threat detection patterns
   private readonly SUSPICIOUS_USER_AGENTS = [
@@ -79,7 +79,7 @@ export class SecurityEnhancementService {
   }
 
   constructor() {
-    this.database = new SQLiteDatabase();
+    this.database = DatabaseFactory.getDatabase();
     this.initializeSecurityTables().catch(error => {
       console.error('❌ Failed to initialize security tables:', error);
     });
@@ -214,6 +214,10 @@ export class SecurityEnhancementService {
     }
 
     return { allowed: true };
+    } catch (error) {
+      logger.error('❌ Brute force check error:', error);
+      return { allowed: true }; // Allow on error to not block legitimate users
+    }
   }
 
   /**

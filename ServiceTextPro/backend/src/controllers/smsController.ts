@@ -4,14 +4,15 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { authenticateToken } from '../middleware/auth';
 import { ChatTokenService } from '../services/ChatTokenService';
-import { SQLiteDatabase } from '../models/SQLiteDatabase';
+import { DatabaseFactory } from '../models/DatabaseFactory';
 import logger from '../utils/logger';
 import { APIResponse, ServiceTextProError } from '../types';
 import config from '../utils/config';
+import { getIO } from '../server';
 
 const router = Router();
 const chatTokenService = new ChatTokenService();
-const db = new SQLiteDatabase();
+const db = DatabaseFactory.getDatabase();
 
 /**
  * GET /api/v1/sms/config
@@ -51,13 +52,35 @@ router.get('/config',
       // Get SMS configuration from database
       const smsSettings = await db.getSMSSettings(userId);
       
+      // Get current chat token and build userChatLinks (same format as mobile app)
+      const userChatLinks: any = {};
+      try {
+        const currentToken = await chatTokenService.getCurrentTokenForSMS(userId);
+        const chatUrl = await chatTokenService.getChatUrlForUser(userId);
+        
+        if (currentToken && chatUrl) {
+          // Calculate expiration (30 days from now, matching mobile app)
+          const expiresAt = Date.now() + (30 * 24 * 60 * 60 * 1000);
+          
+          userChatLinks[userId] = {
+            link: chatUrl,
+            token: currentToken,
+            expiresAt: expiresAt
+          };
+          logger.info('Added chat link to SMS config', { userId, chatUrl });
+        }
+      } catch (error) {
+        logger.warn('Could not get chat link for SMS config', { userId, error });
+      }
+      
       const smsConfig = {
         isEnabled: smsSettings?.isEnabled || false,
         message: smsSettings?.message || '',
         sentCount: smsSettings?.sentCount || 0,
         lastSentTime: smsSettings?.lastSentTime || null,
         filterKnownContacts: smsSettings?.filterKnownContacts || false,
-        processedCalls: smsSettings?.sentCallIds?.length || 0
+        processedCalls: smsSettings?.sentCallIds?.length || 0,
+        userChatLinks: userChatLinks  // Add chat links to config
       };
 
       const response: APIResponse = {
@@ -122,6 +145,19 @@ router.put('/config',
         userId,
         updates: { isEnabled, messageLength: message?.length, filterKnownContacts }
       });
+
+      // Emit Socket.IO event for real-time sync with mobile app
+      try {
+        const io = getIO();
+        io.to(`user:${userId}`).emit('sms-config-updated', {
+          isEnabled: updates.isEnabled,
+          message: updates.message,
+          filterKnownContacts: updates.filterKnownContacts
+        });
+        logger.info('Socket.IO event emitted for SMS config update', { userId });
+      } catch (socketError) {
+        logger.warn('Could not emit Socket.IO event for SMS config', { userId, error: socketError });
+      }
 
       const response: APIResponse = {
         success: true,

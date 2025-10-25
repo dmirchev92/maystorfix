@@ -34,7 +34,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     }
 
     // Create Socket.IO connection
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://192.168.0.129:3000/api/v1'
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1'
     const socketUrl = apiUrl.replace('/api/v1', '')
     
     console.log('🔌 Connecting to Socket.IO server:', socketUrl)

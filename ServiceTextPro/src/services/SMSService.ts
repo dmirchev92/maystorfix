@@ -163,7 +163,7 @@ export class SMSService {
         return null;
       }
 
-      const response = await fetch('http://192.168.0.129:3000/api/v1/sms/config', {
+      const response = await fetch('https://maystorfix.com/api/v1/sms/config', {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${authToken}`,
@@ -204,7 +204,7 @@ export class SMSService {
         return;
       }
 
-      const response = await fetch('http://192.168.0.129:3000/api/v1/sms/config', {
+      const response = await fetch('https://maystorfix.com/api/v1/sms/config', {
         method: 'PUT',
         headers: {
           'Authorization': `Bearer ${authToken}`,
@@ -310,7 +310,7 @@ export class SMSService {
       let publicId: string | null = null;
       try {
         // Ask backend to ensure/give publicId for the actual user id
-        const pubResp = await fetch(`http://192.168.0.129:3000/api/v1/users/${actualUserId}/public-id`, { method: 'GET' });
+        const pubResp = await fetch(`https://maystorfix.com/api/v1/users/${actualUserId}/public-id`, { method: 'GET' });
         if (pubResp.ok) {
           const pubData: any = await pubResp.json();
           publicId = pubData?.data?.publicId || null;
@@ -318,8 +318,8 @@ export class SMSService {
       } catch {}
 
       const chatUrl = publicId
-        ? `http://192.168.0.129:3002/u/${publicId}/c/${chatToken}`
-        : `http://192.168.0.129:3002/c/${chatToken}`;
+        ? `https://maystorfix.com/u/${publicId}/c/${chatToken}`
+        : `https://maystorfix.com/c/${chatToken}`;
 
       // Update config with new link for this specific user (keep using device ID for local storage)
       this.config.userChatLinks[userId] = {
@@ -345,7 +345,7 @@ export class SMSService {
         return null;
       }
 
-      const response = await fetch('http://192.168.0.129:3000/api/v1/chat/tokens/current', {
+      const response = await fetch('https://maystorfix.com/api/v1/chat/tokens/current', {
         method: 'GET',
         headers: { 
           'Content-Type': 'application/json',
@@ -402,7 +402,7 @@ export class SMSService {
       
       // Try authenticated endpoint first
       if (authToken) {
-        const response = await fetch('http://192.168.0.129:3000/api/v1/chat/tokens/regenerate', {
+        const response = await fetch('https://maystorfix.com/api/v1/chat/tokens/regenerate', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -432,7 +432,7 @@ export class SMSService {
       // Fallback to device endpoint for device users
       if (userId.startsWith('device_')) {
         console.log('🔄 Using device endpoint for token regeneration');
-        const response = await fetch('http://192.168.0.129:3000/api/v1/chat/tokens/regenerate-device', {
+        const response = await fetch('https://maystorfix.com/api/v1/chat/tokens/regenerate-device', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json'
@@ -894,7 +894,7 @@ export class SMSService {
     let actualUserId = userId;
     if (!actualUserId) {
       try {
-        const currentUserResponse = await fetch('http://192.168.0.129:3000/api/v1/auth/me', {
+        const currentUserResponse = await fetch('https://maystorfix.com/api/v1/auth/me', {
           method: 'GET',
           headers: { 'Content-Type': 'application/json' }
         });
@@ -940,7 +940,7 @@ export class SMSService {
   private async generateChatLinkMessage(userId: string): Promise<string> {
     // Generate a short, secure token for SMS efficiency
     const chatToken = this.generateShortSecureToken();
-    const chatUrl = `http://192.168.0.129:3002/c/${chatToken}`;
+    const chatUrl = `https://maystorfix.com/c/${chatToken}`;
     
     // Store the token mapping (this will be sent to backend)
     await this.storeChatTokenMapping(chatToken, userId);
@@ -992,7 +992,7 @@ ${chatUrl}`;
       console.log('🔐 Storing chat token:', { token: token.substring(0, 4) + '...', userId, expiresAt: mappingData.expiresAt });
       
       // Send to backend API to store securely
-      const response = await fetch('http://192.168.0.129:3000/api/v1/chat/tokens', {
+      const response = await fetch('https://maystorfix.com/api/v1/chat/tokens', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1024,7 +1024,7 @@ ${chatUrl}`;
    */
   private async getUserPublicId(userId: string): Promise<string> {
     try {
-      const response = await fetch(`http://192.168.0.129:3000/api/v1/users/${userId}/public-id`, {
+      const response = await fetch(`https://maystorfix.com/api/v1/users/${userId}/public-id`, {
         method: 'GET',
         headers: { 'Content-Type': 'application/json' }
       });
@@ -1052,11 +1052,27 @@ ${chatUrl}`;
   private async getAuthToken(): Promise<string | null> {
     try {
       const AsyncStorage = require('@react-native-async-storage/async-storage').default;
+      
+      // Try the correct key first (used by ApiService)
+      const authToken = await AsyncStorage.getItem('auth_token');
+      console.log('🔑 getAuthToken - Checking auth_token key:', !!authToken);
+      
+      if (authToken) {
+        console.log('✅ getAuthToken - Found token in auth_token');
+        return authToken;
+      }
+      
+      // Fallback to old key for backwards compatibility
       const authData = await AsyncStorage.getItem('authTokens');
+      console.log('🔑 getAuthToken - Checking authTokens key:', !!authData);
+      
       if (authData) {
         const tokens = JSON.parse(authData);
+        console.log('✅ getAuthToken - Found token in authTokens');
         return tokens.accessToken;
       }
+      
+      console.log('⚠️ getAuthToken - No token found in either key');
       return null;
     } catch (error) {
       console.error('❌ Error getting auth token:', error);
@@ -1069,12 +1085,17 @@ ${chatUrl}`;
    */
   private async getCurrentUserIdAsync(): Promise<string | null> {
     try {
+      console.log('🔍 getCurrentUserIdAsync - Getting auth token...');
       const authToken = await this.getAuthToken();
+      console.log('🔍 getCurrentUserIdAsync - Auth token exists:', !!authToken);
+      
       if (!authToken) {
+        console.log('⚠️ getCurrentUserIdAsync - No auth token found');
         return null;
       }
 
-      const response = await fetch('http://192.168.0.129:3000/api/v1/auth/me', {
+      console.log('📡 getCurrentUserIdAsync - Calling /auth/me...');
+      const response = await fetch('https://maystorfix.com/api/v1/auth/me', {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
@@ -1082,15 +1103,22 @@ ${chatUrl}`;
         }
       });
 
+      console.log('📡 getCurrentUserIdAsync - Response status:', response.status);
+      
       if (!response.ok) {
+        console.log('⚠️ getCurrentUserIdAsync - Response not OK');
         return null;
       }
 
       const result: any = await response.json();
+      console.log('📊 getCurrentUserIdAsync - Result:', JSON.stringify(result, null, 2));
+      
       if (result.success && result.data) {
         const user = result.data.user || result.data;
+        console.log('✅ getCurrentUserIdAsync - User ID:', user.id);
         return user.id;
       }
+      console.log('⚠️ getCurrentUserIdAsync - No user data in result');
       return null;
     } catch (error) {
       console.error('❌ Error getting current user ID:', error);
@@ -1129,7 +1157,7 @@ ${chatUrl}`;
       
       // Try authenticated endpoint first
       if (authToken) {
-        const response = await fetch('http://192.168.0.129:3000/api/v1/chat/tokens/initialize', {
+        const response = await fetch('https://maystorfix.com/api/v1/chat/tokens/initialize', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -1152,7 +1180,7 @@ ${chatUrl}`;
       // Fallback to device endpoint for device users
       if (userId.startsWith('device_')) {
         console.log('🔄 Using device endpoint for token initialization');
-        const response = await fetch('http://192.168.0.129:3000/api/v1/chat/tokens/initialize-device', {
+        const response = await fetch('https://maystorfix.com/api/v1/chat/tokens/initialize-device', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json'
@@ -1196,7 +1224,7 @@ ${chatUrl}`;
       // Get the actual current user ID instead of using hardcoded value
       let actualUserId = userId;
       try {
-        const currentUserResponse = await fetch('http://192.168.0.129:3000/api/v1/auth/me', {
+        const currentUserResponse = await fetch('https://maystorfix.com/api/v1/auth/me', {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
@@ -1228,7 +1256,7 @@ ${chatUrl}`;
       } else {
         // Fallback to generated token
         chatToken = this.generateShortSecureToken();
-        chatUrl = `http://192.168.0.129:3002/c/${chatToken}`;
+        chatUrl = `https://maystorfix.com/c/${chatToken}`;
       }
 
       const smsMessage = `Здравейте! Пропуснахте обаждане.
@@ -1289,6 +1317,43 @@ ServiceTextPro 💬`;
 
   public async updateMessage(newMessage: string): Promise<void> {
     await this.updateConfig({ message: newMessage });
+  }
+
+  /**
+   * Refresh config from backend API (force sync with web app)
+   */
+  public async refreshConfigFromAPI(): Promise<void> {
+    try {
+      console.log('🔄 Refreshing SMS config from API...');
+      const userId = await this.getCurrentUserIdAsync();
+      
+      console.log('🔍 Current user ID:', userId);
+      
+      if (!userId) {
+        console.log('⚠️ No user ID, cannot refresh from API');
+        return;
+      }
+
+      console.log('📡 Calling loadConfigFromAPI...');
+      const apiConfig = await this.loadConfigFromAPI(userId);
+      
+      console.log('📊 API Config received:', JSON.stringify(apiConfig, null, 2));
+      
+      if (apiConfig) {
+        const oldConfig = { ...this.config };
+        this.config = { ...this.config, ...apiConfig };
+        console.log('✅ SMS config refreshed from API');
+        console.log('   Old isEnabled:', oldConfig.isEnabled);
+        console.log('   New isEnabled:', this.config.isEnabled);
+        console.log('   Full config:', JSON.stringify(this.config, null, 2));
+        // Update cache
+        await AsyncStorage.setItem('sms_config', JSON.stringify(this.config));
+      } else {
+        console.log('⚠️ Could not load config from API - apiConfig is null');
+      }
+    } catch (error) {
+      console.error('❌ Error refreshing config from API:', error);
+    }
   }
 
   public getStats() {

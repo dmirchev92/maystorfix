@@ -51,7 +51,7 @@ const SettingsScreen: React.FC = () => {
       }
 
       // Use direct fetch with proper authentication
-      const response = await fetch('http://192.168.0.129:3000/api/v1/referrals/code', {
+      const response = await fetch('https://maystorfix.com/api/v1/referrals/code', {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',

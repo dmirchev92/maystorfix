@@ -1,8 +1,8 @@
 import { Request, Response } from 'express';
-import { SQLiteDatabase } from '../models/SQLiteDatabase';
+import { DatabaseFactory } from '../models/DatabaseFactory';
 import logger from '../utils/logger';
 
-const db = new SQLiteDatabase();
+const db = DatabaseFactory.getDatabase();
 
 /**
  * Get CRM dashboard data

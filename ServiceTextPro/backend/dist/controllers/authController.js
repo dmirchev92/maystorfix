@@ -9,6 +9,7 @@ const express_rate_limit_1 = __importDefault(require("express-rate-limit"));
 const AuthService_1 = require("../services/AuthService");
 const GDPRService_1 = require("../services/GDPRService");
 const auth_1 = require("../middleware/auth");
+const advancedSecuritySimple_1 = require("../middleware/advancedSecuritySimple");
 const config_1 = __importDefault(require("../utils/config"));
 const logger_1 = require("../utils/logger");
 const types_1 = require("../types");
@@ -137,7 +138,15 @@ const handleValidationErrors = (req, res, next) => {
 };
 router.post('/register', authLimiter, validateRegistration, handleValidationErrors, async (req, res, next) => {
     try {
-        const { email, password, firstName, lastName, phoneNumber, role, businessId, gdprConsents } = req.body;
+        const { email, password, firstName, lastName, phoneNumber, role, businessId, gdprConsents, serviceCategory, companyName, neighborhood } = req.body;
+        console.log('🔍 Backend received registration data:', {
+            email,
+            role,
+            serviceCategory,
+            companyName,
+            neighborhood,
+            hasNeighborhood: !!neighborhood
+        });
         if (config_1.default.gdpr.enabled && !gdprConsents.includes(types_1.ConsentType.ESSENTIAL_SERVICE)) {
             throw new types_1.GDPRComplianceError('Essential service consent is required');
         }
@@ -150,6 +159,9 @@ router.post('/register', authLimiter, validateRegistration, handleValidationErro
             role,
             businessId,
             gdprConsents,
+            serviceCategory,
+            companyName,
+            neighborhood,
             ipAddress: req.ip,
             userAgent: req.get('User-Agent')
         });
@@ -178,7 +190,7 @@ router.post('/register', authLimiter, validateRegistration, handleValidationErro
         next(error);
     }
 });
-router.post('/login', authLimiter, validateLogin, handleValidationErrors, async (req, res, next) => {
+router.post('/login', advancedSecuritySimple_1.rateLimits.auth, advancedSecuritySimple_1.inputSanitization, advancedSecuritySimple_1.loginSecurity, validateLogin, handleValidationErrors, async (req, res, next) => {
     try {
         console.log('Login request body:', req.body);
         const { email, password } = req.body;
@@ -209,7 +221,26 @@ router.post('/login', authLimiter, validateLogin, handleValidationErrors, async 
         res.json(response);
     }
     catch (error) {
-        next(error);
+        if (error instanceof types_1.ServiceTextProError && error.code === 'INVALID_CREDENTIALS') {
+            const response = {
+                success: false,
+                error: {
+                    code: error.code,
+                    message: error.message,
+                    details: {
+                        debugInfo: error.debugInfo,
+                        securityInfo: error.securityInfo
+                    }
+                },
+                metadata: {
+                    timestamp: new Date(),
+                    requestId: req.requestId,
+                    version: config_1.default.app.version
+                }
+            };
+            return res.status(error.statusCode).json(response);
+        }
+        return next(error);
     }
 });
 router.get('/me', auth_1.authenticateToken, async (req, res, next) => {

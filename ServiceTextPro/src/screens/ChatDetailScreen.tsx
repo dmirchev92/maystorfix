@@ -45,11 +45,19 @@ function ChatDetailScreen() {
   
   const flatListRef = useRef<FlatList>(null);
   const socketService = SocketIOService.getInstance();
+  const unsubscribeRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     initializeChat();
     return () => {
+      // Clean up socket listener
+      if (unsubscribeRef.current) {
+        console.log('🧹 Cleaning up message listener');
+        unsubscribeRef.current();
+        unsubscribeRef.current = null;
+      }
       // Leave conversation room on unmount
+      console.log('🚪 Leaving conversation room:', conversationId);
       socketService.leaveConversation(conversationId);
     };
   }, []);
@@ -57,8 +65,8 @@ function ChatDetailScreen() {
   const initializeChat = async () => {
     try {
       // Get current user
-      const response = await ApiService.getInstance().getCurrentUser();
-      const userData: any = response.data?.user || response.data;
+      const userResponse = await ApiService.getInstance().getCurrentUser();
+      const userData: any = userResponse.data;
       setUserId(userData.id);
       setUserName(`${userData.firstName || ''} ${userData.lastName || ''}`.trim() || 'User');
       setCustomerPhone(userData.phoneNumber || userData.phone_number || '');
@@ -67,7 +75,7 @@ function ChatDetailScreen() {
       const token = await AsyncStorage.getItem('auth_token');
       if (token && !socketService.isConnected()) {
         console.log('🔌 Socket.IO not connected, connecting now...');
-        await socketService.connect(token);
+        await socketService.connect(token, userData.id);
       }
 
       // Join conversation room
@@ -86,10 +94,12 @@ function ChatDetailScreen() {
         }
       });
 
+      // Store unsubscribe function for cleanup
+      unsubscribeRef.current = unsubscribe;
+      console.log('✅ Message listener set up and stored for cleanup');
+
       // Load messages
       await loadMessages();
-
-      return unsubscribe;
     } catch (error) {
       console.error('❌ Error initializing chat:', error);
       Alert.alert('Грешка', 'Неуспешно зареждане на чата');
@@ -99,35 +109,60 @@ function ChatDetailScreen() {
   const loadMessages = async () => {
     try {
       setIsLoading(true);
-      const token = await AsyncStorage.getItem('auth_token');
 
-      const response = await fetch(
-        `http://192.168.0.129:3000/api/v1/chat/conversations/${conversationId}/messages`,
-        {
-          headers: {
-            'Authorization': `Bearer ${token}`,
-          },
-        }
+      // Use ApiService to get messages
+      const response = await ApiService.getInstance().getConversationMessages(
+        conversationId,
+        'marketplace'
       );
 
-      if (response.ok) {
-        const data = await response.json();
-        console.log('📱 ChatDetail - Messages response:', data);
-        
-        const messagesList = data.data?.messages || data.data || [];
+      console.log('📱 ChatDetail - Messages response:', response);
+      
+      if (response.success && response.data) {
+        const messagesList = response.data.messages || response.data || [];
         console.log(`✅ Loaded ${messagesList.length} messages`);
-        setMessages(messagesList);
+        // Normalize message IDs (backend may return messageId)
+        const normalized = messagesList.map((m: any) => ({
+          ...m,
+          id: m.id || m.messageId,
+        }));
+        // Merge with any messages that may have arrived via Socket while loading
+        setMessages(prev => {
+          console.log('🔄 ========== MERGING MESSAGES ==========');
+          console.log('🔄 Messages from socket (prev):', prev.length);
+          console.log('🔄 Messages from API (normalized):', normalized.length);
+          
+          const map = new Map<string, Message>();
+          // Keep existing first
+          prev.forEach(m => {
+            console.log('🔄 Adding socket message to map:', m.id);
+            map.set(m.id, m);
+          });
+          // Add/overwrite with loaded messages
+          normalized.forEach((m: Message) => {
+            console.log('🔄 Adding API message to map:', m.id);
+            map.set(m.id, m);
+          });
+          const merged = Array.from(map.values());
+          console.log('🔄 Total unique messages after merge:', merged.length);
+          
+          // Maintain chronological order by timestamp
+          merged.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+          console.log('🔄 Final message order (IDs):', merged.map(m => m.id));
+          console.log('🔄 ========================================');
+          return merged;
+        });
 
         // Save to cache
         await AsyncStorage.setItem(
           `conversation_${conversationId}`,
-          JSON.stringify(messagesList)
+          JSON.stringify(normalized)
         );
 
         // Scroll to bottom
         setTimeout(() => scrollToBottom(), 100);
       } else {
-        console.error('❌ Failed to load messages:', response.status);
+        console.error('❌ Failed to load messages:', response.error);
       }
     } catch (error) {
       console.error('❌ Error loading messages:', error);
@@ -143,12 +178,29 @@ function ChatDetailScreen() {
   };
 
   const addMessage = (message: Message) => {
+    console.log('🔵 addMessage called with:', {
+      id: message.id,
+      conversationId: message.conversationId,
+      senderType: message.senderType,
+      message: message.message.substring(0, 50)
+    });
+    
     setMessages(prev => {
+      console.log('🔵 Current messages count:', prev.length);
+      console.log('🔵 Current message IDs:', prev.map(m => m.id));
+      
       // Avoid duplicates
-      if (prev.some(m => m.id === message.id)) {
+      const exists = prev.some(m => m.id === message.id);
+      console.log('🔵 Message exists?', exists);
+      
+      if (exists) {
+        console.log('⚠️ Duplicate message, skipping');
         return prev;
       }
-      return [...prev, message];
+      
+      const newMessages = [...prev, message];
+      console.log('✅ Adding message, new count:', newMessages.length);
+      return newMessages;
     });
     setTimeout(() => scrollToBottom(), 100);
   };
@@ -163,8 +215,8 @@ function ChatDetailScreen() {
     try {
       const token = await AsyncStorage.getItem('auth_token');
 
-      // Use REST API like web app (not Socket.IO emit)
-      const response = await fetch('http://192.168.0.129:3000/api/v1/chat/messages', {
+      // Use REST API (not Socket.IO emit) - send as provider
+      const response = await fetch('https://maystorfix.com/api/v1/chat/messages', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -172,7 +224,7 @@ function ChatDetailScreen() {
         },
         body: JSON.stringify({
           conversationId,
-          senderType: 'customer',
+          senderType: 'provider',
           senderName: userName,
           message: messageText,
           messageType: 'text',
@@ -186,7 +238,7 @@ function ChatDetailScreen() {
       const result = await response.json();
       console.log('✅ Message sent:', result.data?.messageId);
 
-      // Message will be received via Socket.IO listener
+      // Message will be received via Socket.IO listener (don't add immediately)
     } catch (error) {
       console.error('❌ Error sending message:', error);
       Alert.alert('Грешка', 'Неуспешно изпращане на съобщението');
@@ -203,7 +255,7 @@ function ChatDetailScreen() {
   };
 
   const renderMessage = ({ item }: { item: Message }) => {
-    const isOwnMessage = item.senderType === 'customer' && item.senderName === userName;
+    const isOwnMessage = item.senderType === 'provider' && item.senderName === userName;
     const isSystemMessage = item.senderType === 'system';
 
     if (isSystemMessage) {
@@ -281,7 +333,7 @@ function ChatDetailScreen() {
       <KeyboardAvoidingView
         style={styles.container}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+        keyboardVerticalOffset={0}
       >
         {/* Header */}
         <View style={styles.header}>
@@ -296,26 +348,29 @@ function ChatDetailScreen() {
           </View>
         </View>
 
-        {/* Messages List */}
+        {/* Messages List - MUST have flex:1 to not push input off screen */}
         <FlatList
           ref={flatListRef}
           data={messages}
           renderItem={renderMessage}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.messagesList}
+          contentContainerStyle={[styles.messagesList, { paddingBottom: 150 }]}
           onContentSizeChange={() => scrollToBottom()}
+          style={{ flex: 1 }}
         />
 
-        {/* Input Area */}
+        {/* Input Area - FIXED: Now always visible at bottom */}
         <View style={styles.inputContainer}>
           <TextInput
             style={styles.messageInput}
             placeholder="Напишете съобщение..."
-            placeholderTextColor="rgba(255,255,255,0.4)"
+            placeholderTextColor="#94A3B8"
             value={newMessage}
             onChangeText={setNewMessage}
             multiline
             maxLength={1000}
+            editable={true}
+            autoCorrect={false}
           />
           <TouchableOpacity
             style={[
@@ -324,6 +379,7 @@ function ChatDetailScreen() {
             ]}
             onPress={handleSendMessage}
             disabled={!newMessage.trim() || isSending}
+            activeOpacity={0.7}
           >
             {isSending ? (
               <ActivityIndicator size="small" color="#FFFFFF" />
@@ -501,23 +557,31 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   inputContainer: {
+    position: 'absolute',
+    bottom: 65,  // Position ABOVE the navigation bar (65px tall)
+    left: 0,
+    right: 0,
     flexDirection: 'row',
     padding: 16,
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: '#1E293B',  // Back to normal dark background
+    borderTopWidth: 2,
+    borderTopColor: '#6366F1',  // Blue border
     alignItems: 'flex-end',
+    zIndex: 999,
   },
   messageInput: {
     flex: 1,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: '#334155',  // Normal gray background
     borderRadius: 20,
     paddingHorizontal: 16,
     paddingVertical: 10,
     marginRight: 8,
     fontSize: 15,
-    color: '#FFFFFF',
+    color: '#FFFFFF',  // White text
     maxHeight: 100,
+    minHeight: 50,
+    borderWidth: 1,
+    borderColor: '#475569',  // Subtle border
   },
   sendButton: {
     width: 44,
@@ -535,7 +599,7 @@ const styles = StyleSheet.create({
   },
   createCaseButton: {
     position: 'absolute',
-    bottom: 90,
+    bottom: 150,  // Above input (which is at 65) + input height (~85)
     right: 20,
     backgroundColor: '#6366F1',
     flexDirection: 'row',
@@ -548,6 +612,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.3,
     shadowRadius: 8,
     elevation: 8,
+    zIndex: 1,
   },
   createCaseIcon: {
     fontSize: 20,

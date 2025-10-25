@@ -1,1 +1,61 @@
-node_modules
+# Dependencies
+node_modules/
+*/node_modules/
+
+# Build outputs
+.next/
+dist/
+build/
+*.log
+
+# Environment files
+.env
+.env.local
+.env.production.local
+*.env
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Database
+*.sqlite
+*.db
+data/
+
+# Uploads
+uploads/
+
+# Test files
+test-*.js
+test-*.html
+debug-*.js
+debug-*.html
+
+# Scripts
+check-*.js
+check-*.sh
+fix-*.js
+run_*.sh
+*.sh
+
+# Temporary files
+screenshots/
+old files/
+
+# Documentation (keep only essential)
+phases.txt

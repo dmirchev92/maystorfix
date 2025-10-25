@@ -36,8 +36,12 @@ export default function ChatPage({ params }: ChatPageProps) {
   const [customerInfo, setCustomerInfo] = useState({
     name: '',
     phone: '',
-    email: ''
+    email: '',
+    password: '',
+    confirmPassword: ''
   });
+  const [formMode, setFormMode] = useState<'register' | 'login'>('register');
+  const [authError, setAuthError] = useState<string | null>(null);
   const [providerInfo, setProviderInfo] = useState<any>({
     businessName: '',
     firstName: '',
@@ -80,8 +84,9 @@ export default function ChatPage({ params }: ChatPageProps) {
         console.log('Same token as before, using existing session');
         
         // Validate existing session
+        const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1';
         const response = await axios.get(
-          `http://192.168.0.129:3000/api/v1/chat/sessions/${existingSessionId}/validate`,
+          `${apiUrl}/chat/sessions/${existingSessionId}/validate`,
           { timeout: 10000 }
         );
 
@@ -124,8 +129,9 @@ export default function ChatPage({ params }: ChatPageProps) {
 
       console.log('Validating token:', { spIdentifier, token: token.substring(0, 4) + '****' });
 
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1';
       const response = await axios.get(
-        `http://192.168.0.129:3000/api/v1/chat/public/${spIdentifier}/validate/${token}`,
+        `${apiUrl}/chat/public/${spIdentifier}/validate/${token}`,
         {
           timeout: 10000,
           headers: {
@@ -221,7 +227,7 @@ export default function ChatPage({ params }: ChatPageProps) {
       setCurrentMessage('');
 
       // Send to backend
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://192.168.0.129:3000/api/v1';
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1';
       const messageUrl = `${apiUrl}/marketplace/conversations/${validationResult.conversationId}/messages`;
       console.log('📤 Sending message to:', messageUrl);
       
@@ -274,7 +280,7 @@ export default function ChatPage({ params }: ChatPageProps) {
     
     // Update conversation with customer details
     try {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://192.168.0.129:3000/api/v1';
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1';
       const updateUrl = `${apiUrl}/marketplace/conversations/${validationResult?.conversationId}`;
       
       console.log('🔄 Updating conversation with customer details:', {
@@ -308,13 +314,184 @@ export default function ChatPage({ params }: ChatPageProps) {
   };
 
   const handleCustomerInfoChange = (field: string, value: string) => {
-    setCustomerInfo(prev => ({ ...prev, [field]: value }));
+    setCustomerInfo(prev => ({
+      ...prev,
+      [field]: value
+    }));
+    setAuthError(null); // Clear error when user types
+  };
+
+  const handleQuickRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    
+    // Validation
+    if (!customerInfo.name || !customerInfo.email || !customerInfo.phone || !customerInfo.password) {
+      setAuthError('Моля попълнете всички полета');
+      return;
+    }
+    
+    if (customerInfo.password !== customerInfo.confirmPassword) {
+      setAuthError('Паролите не съвпадат');
+      return;
+    }
+    
+    if (customerInfo.password.length < 6) {
+      setAuthError('Паролата трябва да е поне 6 символа');
+      return;
+    }
+    
+    try {
+      // Register the user
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1';
+      const registerResponse = await axios.post(`${apiUrl}/auth/register`, {
+        email: customerInfo.email,
+        password: customerInfo.password,
+        firstName: customerInfo.name.split(' ')[0] || customerInfo.name,
+        lastName: customerInfo.name.split(' ').slice(1).join(' ') || '',
+        phoneNumber: customerInfo.phone,
+        role: 'customer'
+      });
+      
+      if (registerResponse.data?.success) {
+        console.log('Registration successful, auto-logging in...');
+        // Auto-login after registration
+        const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1';
+        const loginResponse = await axios.post(`${apiUrl}/auth/login`, {
+          email: customerInfo.email,
+          password: customerInfo.password
+        });
+        
+        console.log('Login response after registration:', loginResponse.data);
+        
+        // The backend returns token in response.data.data.tokens.accessToken
+        const token = loginResponse.data?.data?.tokens?.accessToken;
+        const user = loginResponse.data?.data?.user;
+        
+        if (token && user) {
+          console.log('Token and user received, saving to localStorage');
+          // Save token and user data
+          localStorage.setItem('auth_token', token);
+          localStorage.setItem('user_data', JSON.stringify(user));
+          
+          // Update conversation with customer email BEFORE redirecting
+          try {
+            const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1';
+            const updateUrl = `${apiUrl}/marketplace/conversations/${validationResult?.conversationId}`;
+            
+            console.log('🔄 Updating conversation with customer email before redirect:', {
+              conversationId: validationResult?.conversationId,
+              customerEmail: user.email,
+              customerName: `${user.firstName} ${user.lastName}`.trim(),
+              customerPhone: user.phoneNumber
+            });
+            
+            await axios.put(updateUrl, {
+              customerName: `${user.firstName} ${user.lastName}`.trim(),
+              customerPhone: user.phoneNumber,
+              customerEmail: user.email
+            });
+            
+            console.log('✅ Conversation updated with customer email');
+          } catch (error: any) {
+            console.error('❌ Failed to update conversation:', error);
+            // Continue anyway - not critical
+          }
+          
+          console.log('Redirecting to main page with chat open...');
+          // Redirect to main page with chat widget open for this provider
+          const providerId = validationResult?.userId || spIdentifier;
+          window.location.href = `/?openChat=true&providerId=${providerId}`;
+        } else {
+          console.error('No token in response');
+          setAuthError('Грешка: Не е получен токен за вход след регистрация');
+        }
+      }
+    } catch (error: any) {
+      console.error('Registration error:', error);
+      const errorMessage = error.response?.data?.error?.message || error.response?.data?.message || 'Грешка при регистрация';
+      setAuthError(errorMessage);
+    }
+  };
+  
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    
+    // Validation
+    if (!customerInfo.email || !customerInfo.password) {
+      setAuthError('Моля въведете email и парола');
+      return;
+    }
+    
+    try {
+      const loginResponse = await axios.post('http://192.168.0.129:3000/api/v1/auth/login', {
+        email: customerInfo.email,
+        password: customerInfo.password
+      });
+      
+      console.log('🔍 Full login response:', loginResponse);
+      console.log('🔍 loginResponse.data:', loginResponse.data);
+      console.log('🔍 loginResponse.data.data:', loginResponse.data?.data);
+      console.log('🔍 loginResponse.data.data.tokens:', loginResponse.data?.data?.tokens);
+      
+      // The backend returns token in response.data.data.tokens.accessToken
+      const token = loginResponse.data?.data?.tokens?.accessToken;
+      const user = loginResponse.data?.data?.user;
+      console.log('🔍 Extracted token:', token);
+      console.log('🔍 Extracted user:', user);
+      
+      if (token && user) {
+        console.log('Token and user received, saving to localStorage');
+        // Save token and user data
+        localStorage.setItem('auth_token', token);
+        localStorage.setItem('user_data', JSON.stringify(user));
+        console.log('Token and user saved successfully!');
+        
+        // Update conversation with customer email BEFORE redirecting
+        try {
+          const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1';
+          const updateUrl = `${apiUrl}/marketplace/conversations/${validationResult?.conversationId}`;
+          
+          console.log('🔄 Updating conversation with customer email before redirect:', {
+            conversationId: validationResult?.conversationId,
+            customerEmail: user.email,
+            customerName: `${user.firstName} ${user.lastName}`.trim(),
+            customerPhone: user.phoneNumber
+          });
+          
+          await axios.put(updateUrl, {
+            customerName: `${user.firstName} ${user.lastName}`.trim(),
+            customerPhone: user.phoneNumber,
+            customerEmail: user.email
+          });
+          
+          console.log('✅ Conversation updated with customer email');
+        } catch (error: any) {
+          console.error('❌ Failed to update conversation:', error);
+          // Continue anyway - not critical
+        }
+        
+        console.log('Redirecting to main page with chat open...');
+        // Redirect to main page with chat widget open for this provider
+        const providerId = validationResult?.userId || spIdentifier;
+        window.location.href = `/?openChat=true&providerId=${providerId}`;
+      } else {
+        console.error('No token in response');
+        setAuthError('Грешка: Не е получен токен за вход');
+      }
+    } catch (error: any) {
+      console.error('Login error:', error);
+      const errorMessage = error.response?.data?.error?.message || error.response?.data?.message || 'Грешка при вход';
+      setAuthError(errorMessage);
+    }
   };
 
   const fetchProviderInfo = async (userId: string) => {
     try {
       console.log('🔍 Fetching provider info for userId:', userId);
-      const response = await axios.get(`http://192.168.0.129:3000/api/v1/marketplace/providers/${userId}`);
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1';
+      const response = await axios.get(`${apiUrl}/marketplace/providers/${userId}`);
       console.log('📡 Provider API response:', response.data);
       
       if (response.data.success) {
@@ -342,14 +519,14 @@ export default function ChatPage({ params }: ChatPageProps) {
 
   if (isValidating) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="bg-white p-8 rounded-lg shadow-md max-w-md w-full mx-4">
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-900 flex items-center justify-center">
+        <div className="bg-white/10 backdrop-blur-md p-8 rounded-lg shadow-xl border border-white/20 max-w-md w-full mx-4">
           <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-            <h2 className="text-xl font-semibold text-gray-900 mb-2">
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-400 mx-auto mb-4"></div>
+            <h2 className="text-xl font-semibold text-white mb-2">
               Проверяване на връзката...
             </h2>
-            <p className="text-gray-600">
+            <p className="text-indigo-200">
               Моля, изчакайте докато проверим вашата връзка.
             </p>
           </div>
@@ -361,78 +538,194 @@ export default function ChatPage({ params }: ChatPageProps) {
   // Show customer information form
   if (showCustomerForm && validationResult?.valid) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="bg-white p-8 rounded-lg shadow-md max-w-md w-full mx-4">
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-900 flex items-center justify-center">
+        <div className="bg-white/10 backdrop-blur-md p-8 rounded-lg shadow-xl border border-white/20 max-w-md w-full mx-4">
           <div className="text-center mb-6">
-            <div className="w-12 h-12 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-4">
-              <svg className="w-6 h-6 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <div className="w-12 h-12 bg-indigo-500/20 rounded-full flex items-center justify-center mx-auto mb-4">
+              <svg className="w-6 h-6 text-indigo-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
               </svg>
             </div>
-            <h2 className="text-xl font-semibold text-gray-900 mb-2">
+            <h2 className="text-xl font-semibold text-white mb-2">
               Започнете чат с {providerInfo.businessName || providerInfo.firstName}
             </h2>
-            <p className="text-gray-600">
-              Моля въведете вашите данни за да започнем разговора
+            <p className="text-indigo-200 mb-4">
+              Регистрирайте се или влезте за да започнете разговор
             </p>
+            
+            {/* Mode Toggle */}
+            <div className="flex gap-2 mb-4">
+              <button
+                type="button"
+                onClick={() => setFormMode('register')}
+                className={`flex-1 py-2 px-4 rounded-lg text-sm font-medium transition-all ${
+                  formMode === 'register'
+                    ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white'
+                    : 'bg-white/10 text-indigo-200 hover:bg-white/20'
+                }`}
+              >
+                Регистрация
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormMode('login')}
+                className={`flex-1 py-2 px-4 rounded-lg text-sm font-medium transition-all ${
+                  formMode === 'login'
+                    ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white'
+                    : 'bg-white/10 text-indigo-200 hover:bg-white/20'
+                }`}
+              >
+                Вход
+              </button>
+            </div>
+            
+            {/* Error Message */}
+            {authError && (
+              <div className="mb-3 p-2 bg-red-500/20 border border-red-500/50 rounded-lg text-red-200 text-sm">
+                {authError}
+              </div>
+            )}
           </div>
 
-          <form onSubmit={handleCustomerFormSubmit} className="space-y-4">
-            <div>
-              <label htmlFor="name" className="block text-sm font-medium text-gray-700 mb-1">
-                Име *
-              </label>
-              <input
-                type="text"
-                id="name"
-                value={customerInfo.name}
-                onChange={(e) => handleCustomerInfoChange('name', e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                placeholder="Вашето име"
-                required
-              />
-            </div>
+          <form onSubmit={formMode === 'register' ? handleQuickRegister : handleLogin} className="space-y-4">
+            {/* Registration Form */}
+            {formMode === 'register' && (
+              <>
+                <div>
+                  <label htmlFor="name" className="block text-sm font-medium text-white mb-1">
+                    Име *
+                  </label>
+                  <input
+                    type="text"
+                    id="name"
+                    value={customerInfo.name}
+                    onChange={(e) => handleCustomerInfoChange('name', e.target.value)}
+                    className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white placeholder-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                    placeholder="Вашето име"
+                    required
+                  />
+                </div>
 
-            <div>
-              <label htmlFor="phone" className="block text-sm font-medium text-gray-700 mb-1">
-                Телефон *
-              </label>
-              <input
-                type="tel"
-                id="phone"
-                value={customerInfo.phone}
-                onChange={(e) => handleCustomerInfoChange('phone', e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                placeholder="0888 123 456"
-                required
-              />
-            </div>
+                <div>
+                  <label htmlFor="phone" className="block text-sm font-medium text-white mb-1">
+                    Телефон *
+                  </label>
+                  <input
+                    type="tel"
+                    id="phone"
+                    value={customerInfo.phone}
+                    onChange={(e) => handleCustomerInfoChange('phone', e.target.value)}
+                    className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white placeholder-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                    placeholder="0888 123 456"
+                    required
+                  />
+                </div>
 
-            <div>
-              <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1">
-                Имейл (по желание)
-              </label>
-              <input
-                type="email"
-                id="email"
-                value={customerInfo.email}
-                onChange={(e) => handleCustomerInfoChange('email', e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                placeholder="your@email.com"
-              />
-            </div>
+                <div>
+                  <label htmlFor="email" className="block text-sm font-medium text-white mb-1">
+                    Email *
+                  </label>
+                  <input
+                    type="email"
+                    id="email"
+                    value={customerInfo.email}
+                    onChange={(e) => handleCustomerInfoChange('email', e.target.value)}
+                    className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white placeholder-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                    placeholder="your@email.com"
+                    required
+                  />
+                </div>
+                
+                <div>
+                  <label htmlFor="password" className="block text-sm font-medium text-white mb-1">
+                    Парола *
+                  </label>
+                  <input
+                    type="password"
+                    id="password"
+                    value={customerInfo.password}
+                    onChange={(e) => handleCustomerInfoChange('password', e.target.value)}
+                    className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white placeholder-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                    placeholder="Мин. 6 символа"
+                    required
+                  />
+                </div>
+                
+                <div>
+                  <label htmlFor="confirmPassword" className="block text-sm font-medium text-white mb-1">
+                    Потвърди парола *
+                  </label>
+                  <input
+                    type="password"
+                    id="confirmPassword"
+                    value={customerInfo.confirmPassword}
+                    onChange={(e) => handleCustomerInfoChange('confirmPassword', e.target.value)}
+                    className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white placeholder-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                    placeholder="Потвърдете паролата"
+                    required
+                  />
+                </div>
 
-            <button
-              type="submit"
-              className="w-full bg-blue-600 text-white py-2 px-4 rounded-md hover:bg-blue-700 transition-colors font-medium"
-            >
-              Започни чат
-            </button>
+                <button
+                  type="submit"
+                  className="w-full bg-gradient-to-r from-green-600 to-blue-600 text-white py-2 px-4 rounded-md hover:from-green-700 hover:to-blue-700 transition-all font-medium shadow-lg"
+                >
+                  🚀 Регистрирай се и започни чат
+                </button>
+                
+                <p className="text-xs text-indigo-300 text-center">
+                  Ще бъдете автоматично влезли след регистрацията
+                </p>
+              </>
+            )}
+            
+            {/* Login Form */}
+            {formMode === 'login' && (
+              <>
+                <div>
+                  <label htmlFor="email" className="block text-sm font-medium text-white mb-1">
+                    Email *
+                  </label>
+                  <input
+                    type="email"
+                    id="email"
+                    value={customerInfo.email}
+                    onChange={(e) => handleCustomerInfoChange('email', e.target.value)}
+                    className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white placeholder-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                    placeholder="your@email.com"
+                    required
+                  />
+                </div>
+                
+                <div>
+                  <label htmlFor="password" className="block text-sm font-medium text-white mb-1">
+                    Парола *
+                  </label>
+                  <input
+                    type="password"
+                    id="password"
+                    value={customerInfo.password}
+                    onChange={(e) => handleCustomerInfoChange('password', e.target.value)}
+                    onKeyPress={(e) => e.key === 'Enter' && handleLogin(e)}
+                    className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white placeholder-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                    placeholder="Вашата парола"
+                    required
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full bg-gradient-to-r from-indigo-500 to-pink-500 text-white py-2 px-4 rounded-md hover:from-indigo-600 hover:to-pink-600 transition-all font-medium shadow-lg"
+                >
+                  🔓 Влез и започни чат
+                </button>
+                
+                <p className="text-xs text-indigo-300 text-center">
+                  Ще бъдете автоматично влезли и чатът ще се отвори
+                </p>
+              </>
+            )}
           </form>
-
-          <p className="text-xs text-gray-500 text-center mt-4">
-            Вашите данни ще бъдат използвани само за този разговор
-          </p>
         </div>
       </div>
     );
@@ -440,28 +733,28 @@ export default function ChatPage({ params }: ChatPageProps) {
 
   if (hasStartedChat && !validationResult?.valid) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="bg-white p-8 rounded-lg shadow-md max-w-md w-full mx-4">
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-900 flex items-center justify-center">
+        <div className="bg-white/10 backdrop-blur-md p-8 rounded-lg shadow-xl border border-white/20 max-w-md w-full mx-4">
           <div className="text-center">
-            <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-              <svg className="w-6 h-6 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <div className="w-12 h-12 bg-red-500/20 rounded-full flex items-center justify-center mx-auto mb-4">
+              <svg className="w-6 h-6 text-red-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
               </svg>
             </div>
-            <h2 className="text-xl font-semibold text-gray-900 mb-2">
+            <h2 className="text-xl font-semibold text-white mb-2">
               Невалидна връзка
             </h2>
-            <p className="text-gray-600 mb-4">
+            <p className="text-indigo-200 mb-4">
               {validationResult?.error || 'Тази връзка вече не е активна или е изтекла.'}
             </p>
             <div className="space-y-3">
               <button
                 onClick={() => window.location.reload()}
-                className="w-full bg-blue-600 text-white py-2 px-4 rounded-md hover:bg-blue-700 transition-colors"
+                className="w-full bg-gradient-to-r from-indigo-500 to-pink-500 text-white py-2 px-4 rounded-md hover:from-indigo-600 hover:to-pink-600 transition-all shadow-lg"
               >
                 Опитайте отново
               </button>
-              <p className="text-sm text-gray-500">
+              <p className="text-sm text-indigo-300">
                 Ако проблемът продължава, моля обадете се отново.
               </p>
             </div>
@@ -474,22 +767,22 @@ export default function ChatPage({ params }: ChatPageProps) {
   // Show welcome screen if chat hasn't started yet
   if (!hasStartedChat && !validationResult?.valid) {
     return (
-      <div className="min-h-screen bg-gray-50">
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-900">
         {/* Header */}
-        <div className="bg-white shadow-sm border-b">
+        <div className="bg-white/10 backdrop-blur-md shadow-lg border-b border-white/20">
           <div className="max-w-4xl mx-auto px-4 py-4">
             <div className="flex items-center justify-between">
               <div>
-                <h1 className="text-xl font-semibold text-gray-900">
+                <h1 className="text-xl font-semibold text-white">
                   💬 Чат с {providerInfo?.businessName || 'техник'}
                 </h1>
-                <p className="text-sm text-gray-600">
+                <p className="text-sm text-indigo-200">
                   Опишете вашия проблем и ще получите бърз отговор
                 </p>
               </div>
               <div className="flex items-center space-x-2">
-                <div className="w-3 h-3 bg-green-500 rounded-full"></div>
-                <span className="text-sm text-gray-600">Онлайн</span>
+                <div className="w-3 h-3 bg-green-400 rounded-full animate-pulse"></div>
+                <span className="text-sm text-indigo-200">Онлайн</span>
               </div>
             </div>
           </div>
@@ -497,49 +790,49 @@ export default function ChatPage({ params }: ChatPageProps) {
 
         {/* Welcome Screen */}
         <div className="max-w-4xl mx-auto px-4 py-6">
-          <div className="bg-white rounded-lg shadow-sm border min-h-[600px] flex flex-col items-center justify-center">
+          <div className="bg-white/10 backdrop-blur-md rounded-lg shadow-xl border border-white/20 min-h-[600px] flex flex-col items-center justify-center">
             
             {/* Welcome Content */}
             <div className="text-center max-w-md mx-auto p-8">
-              <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-6">
+              <div className="w-16 h-16 bg-indigo-500/20 rounded-full flex items-center justify-center mx-auto mb-6">
                 {providerInfo?.businessName ? (
-                  <span className="text-blue-600 font-bold text-lg">
+                  <span className="text-indigo-300 font-bold text-lg">
                     {providerInfo.businessName.charAt(0).toUpperCase()}
                   </span>
                 ) : (
-                  <svg className="w-8 h-8 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <svg className="w-8 h-8 text-indigo-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
                   </svg>
                 )}
               </div>
               
-              <h2 className="text-2xl font-bold text-gray-900 mb-4">
+              <h2 className="text-2xl font-bold text-white mb-4">
                 Добре дошли в чата с {providerInfo?.businessName || 'нас'}!
               </h2>
               
-              <p className="text-gray-600 mb-6">
+              <p className="text-indigo-200 mb-6">
                 Готови сме да ви помогнем с вашия проблем. Натиснете бутона по-долу за да започнете разговора.
               </p>
               
               <button
                 onClick={startChat}
-                className="bg-blue-600 text-white px-8 py-3 rounded-lg hover:bg-blue-700 transition-colors font-medium"
+                className="bg-gradient-to-r from-indigo-500 to-pink-500 text-white px-8 py-3 rounded-lg hover:from-indigo-600 hover:to-pink-600 transition-all font-medium shadow-lg"
               >
                 Започни чат
               </button>
               
-              <div className="mt-8 p-4 bg-blue-50 rounded-lg">
+              <div className="mt-8 p-4 bg-indigo-500/10 rounded-lg border border-indigo-400/30">
                 <div className="flex items-start space-x-3">
-                  <div className="w-8 h-8 bg-blue-600 rounded-full flex items-center justify-center flex-shrink-0">
+                  <div className="w-8 h-8 bg-gradient-to-r from-indigo-500 to-pink-500 rounded-full flex items-center justify-center flex-shrink-0">
                     <span className="text-white text-sm font-medium">
                       {providerInfo?.businessName?.charAt(0).toUpperCase() || 'Т'}
                     </span>
                   </div>
                   <div className="text-left">
-                    <p className="text-sm text-gray-900 font-medium mb-1">
+                    <p className="text-sm text-white font-medium mb-1">
                       {providerInfo?.businessName || 'Техник'} - {providerInfo?.serviceCategory === 'electrician' ? 'Електротехник' : 'Техник'}
                     </p>
-                    <p className="text-sm text-gray-600">
+                    <p className="text-sm text-indigo-200">
                       Здравейте! Готов съм да ви помогна с вашия проблем.
                     </p>
                   </div>
@@ -553,22 +846,22 @@ export default function ChatPage({ params }: ChatPageProps) {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-900">
       {/* Header */}
-      <div className="bg-white shadow-sm border-b">
+      <div className="bg-white/10 backdrop-blur-md shadow-lg border-b border-white/20">
         <div className="max-w-4xl mx-auto px-4 py-4">
           <div className="flex items-center justify-between">
             <div>
-              <h1 className="text-xl font-semibold text-gray-900">
+              <h1 className="text-xl font-semibold text-white">
                 💬 Чат с {providerInfo?.businessName || 'техник'}
               </h1>
-              <p className="text-sm text-gray-600">
+              <p className="text-sm text-indigo-200">
                 Опишете вашия проблем и ще получите бърз отговор
               </p>
             </div>
             <div className="flex items-center space-x-2">
-              <div className="w-3 h-3 bg-green-500 rounded-full"></div>
-              <span className="text-sm text-gray-600">Онлайн</span>
+              <div className="w-3 h-3 bg-green-400 rounded-full animate-pulse"></div>
+              <span className="text-sm text-indigo-200">Онлайн</span>
             </div>
           </div>
         </div>
@@ -576,27 +869,27 @@ export default function ChatPage({ params }: ChatPageProps) {
 
       {/* Chat Interface */}
       <div className="max-w-4xl mx-auto px-4 py-6">
-        <div className="bg-white rounded-lg shadow-sm border min-h-[600px] flex flex-col">
+        <div className="bg-white/10 backdrop-blur-md rounded-lg shadow-xl border border-white/20 min-h-[600px] flex flex-col">
           
           {/* Welcome Message */}
-          <div className="p-6 border-b bg-blue-50">
+          <div className="p-6 border-b border-white/20 bg-indigo-500/10">
             <div className="flex items-start space-x-3">
-              <div className="w-8 h-8 bg-blue-600 rounded-full flex items-center justify-center flex-shrink-0">
+              <div className="w-8 h-8 bg-gradient-to-r from-indigo-500 to-pink-500 rounded-full flex items-center justify-center flex-shrink-0">
                 <span className="text-white text-sm font-medium">
                   {providerInfo?.businessName?.charAt(0).toUpperCase() || 'Т'}
                 </span>
               </div>
               <div className="flex-1">
-                <div className="bg-white p-4 rounded-lg shadow-sm">
-                  <p className="text-gray-900 mb-2">
+                <div className="bg-white/20 backdrop-blur-sm p-4 rounded-lg shadow-sm border border-white/30">
+                  <p className="text-white mb-2">
                     Здравейте! Аз съм {providerInfo?.firstName || providerInfo?.businessName || 'вашият техник'}. 
                   </p>
-                  <p className="text-gray-700 text-sm">
+                  <p className="text-indigo-100 text-sm">
                     Моля, опишете какъв е проблемът и ще ви помогна възможно най-бързо. 
                     Ако е спешно, споменете това в съобщението.
                   </p>
                 </div>
-                <p className="text-xs text-gray-500 mt-2">Сега</p>
+                <p className="text-xs text-indigo-300 mt-2">Сега</p>
               </div>
             </div>
           </div>
@@ -605,7 +898,7 @@ export default function ChatPage({ params }: ChatPageProps) {
           <div className="flex-1 p-6 overflow-y-auto">
             <div className="space-y-4">
               {messages.length === 0 ? (
-                <div className="text-center text-gray-500 py-8">
+                <div className="text-center text-indigo-300 py-8">
                   <p>Започнете разговора като напишете съобщение по-долу</p>
                 </div>
               ) : (
@@ -613,12 +906,12 @@ export default function ChatPage({ params }: ChatPageProps) {
                   <div key={message.id} className={`flex ${message.sender === 'customer' ? 'justify-end' : 'justify-start'}`}>
                     <div className={`max-w-xs lg:max-w-md px-4 py-2 rounded-lg ${
                       message.sender === 'customer' 
-                        ? 'bg-blue-600 text-white' 
-                        : 'bg-gray-100 text-gray-900'
+                        ? 'bg-gradient-to-r from-indigo-500 to-pink-500 text-white shadow-lg' 
+                        : 'bg-white/20 backdrop-blur-sm text-white border border-white/30'
                     }`}>
                       <p>{message.text}</p>
                       <p className={`text-xs mt-1 ${
-                        message.sender === 'customer' ? 'text-blue-100' : 'text-gray-500'
+                        message.sender === 'customer' ? 'text-indigo-100' : 'text-indigo-300'
                       }`}>
                         {new Date(message.timestamp).toLocaleTimeString('bg-BG', { hour: '2-digit', minute: '2-digit' })}
                       </p>
@@ -630,7 +923,7 @@ export default function ChatPage({ params }: ChatPageProps) {
           </div>
 
           {/* Message Input */}
-          <div className="border-t p-4">
+          <div className="border-t border-white/20 p-4">
             <div className="flex space-x-3">
               <div className="flex-1">
                 <textarea
@@ -638,7 +931,7 @@ export default function ChatPage({ params }: ChatPageProps) {
                   onChange={(e) => setCurrentMessage(e.target.value)}
                   onKeyPress={handleKeyPress}
                   placeholder="Опишете вашия проблем тук..."
-                  className="w-full p-3 border border-gray-300 rounded-lg resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  className="w-full p-3 bg-white/10 border border-white/20 rounded-lg resize-none text-white placeholder-indigo-300 focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                   rows={3}
                   disabled={isSending}
                 />
@@ -646,29 +939,29 @@ export default function ChatPage({ params }: ChatPageProps) {
               <button 
                 onClick={sendMessage}
                 disabled={!currentMessage.trim() || isSending}
-                className="bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700 transition-colors flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed">
+                className="bg-gradient-to-r from-indigo-500 to-pink-500 text-white px-6 py-3 rounded-lg hover:from-indigo-600 hover:to-pink-600 transition-all flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed shadow-lg">
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
                 </svg>
               </button>
             </div>
-            <p className="text-xs text-gray-500 mt-2">
+            <p className="text-xs text-indigo-300 mt-2">
               Натиснете Enter за да изпратите или Shift+Enter за нов ред
             </p>
           </div>
         </div>
 
         {/* Info Section */}
-        <div className="mt-6 bg-white rounded-lg shadow-sm border p-6">
-          <h3 className="font-semibold text-gray-900 mb-3">ℹ️ Полезна информация</h3>
-          <div className="grid md:grid-cols-2 gap-4 text-sm text-gray-600">
+        <div className="mt-6 bg-white/10 backdrop-blur-md rounded-lg shadow-xl border border-white/20 p-6">
+          <h3 className="font-semibold text-white mb-3">ℹ️ Полезна информация</h3>
+          <div className="grid md:grid-cols-2 gap-4 text-sm text-indigo-200">
             <div>
-              <p className="font-medium text-gray-900 mb-1">Работно време:</p>
+              <p className="font-medium text-white mb-1">Работно време:</p>
               <p>Понеделник - Петък: 08:00 - 18:00</p>
               <p>Събота: 09:00 - 15:00</p>
             </div>
             <div>
-              <p className="font-medium text-gray-900 mb-1">Спешни случаи:</p>
+              <p className="font-medium text-white mb-1">Спешни случаи:</p>
               <p>Отговарям в рамките на 15 минути</p>
               <p>Достъпен 24/7 за аварии</p>
             </div>

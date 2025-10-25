@@ -3,43 +3,30 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.sendReviewRequest = exports.getPendingReviews = exports.canReviewCase = exports.getProviderReviewStats = exports.getProviderReviews = exports.createReview = void 0;
+exports.sendReviewRequest = exports.updateProviderRating = exports.getPendingReviews = exports.canReviewCase = exports.getProviderReviewStats = exports.getProviderReviews = exports.createReview = void 0;
 const ReviewService_1 = __importDefault(require("../services/ReviewService"));
 const logger_1 = __importDefault(require("../utils/logger"));
+const errorHelpers_1 = require("../utils/errorHelpers");
 const reviewService = new ReviewService_1.default();
 const createReview = async (req, res) => {
     try {
         const userId = req.user?.id;
         const { caseId, providerId, rating, comment, serviceQuality, communication, timeliness, valueForMoney, wouldRecommend } = req.body;
         if (!userId) {
-            res.status(401).json({
-                success: false,
-                error: {
-                    code: 'UNAUTHORIZED',
-                    message: 'User not authenticated'
-                }
-            });
-            return;
+            throw (0, errorHelpers_1.unauthorized)('User not authenticated');
         }
         if (!caseId || !providerId || !rating) {
-            res.status(400).json({
-                success: false,
-                error: {
-                    code: 'BAD_REQUEST',
-                    message: 'Missing required fields: caseId, providerId, rating'
-                }
-            });
-            return;
+            throw (0, errorHelpers_1.missingParameters)(['caseId', 'providerId', 'rating']);
         }
         if (rating < 1 || rating > 5) {
-            res.status(400).json({
-                success: false,
-                error: {
-                    code: 'BAD_REQUEST',
-                    message: 'Rating must be between 1 and 5'
-                }
+            throw (0, errorHelpers_1.badRequest)('Rating must be between 1 and 5');
+        }
+        if (userId === providerId) {
+            logger_1.default.warn('⚠️ Service Provider attempted to review themselves:', {
+                userId,
+                providerId
             });
-            return;
+            throw (0, errorHelpers_1.forbidden)('Service Providers cannot leave reviews for themselves');
         }
         const reviewId = await reviewService.createReview({
             caseId,
@@ -63,36 +50,15 @@ const createReview = async (req, res) => {
         });
     }
     catch (error) {
-        logger_1.default.error('❌ Error creating review:', error);
         if (error instanceof Error) {
             if (error.message.includes('already exists')) {
-                res.status(409).json({
-                    success: false,
-                    error: {
-                        code: 'REVIEW_EXISTS',
-                        message: 'You have already reviewed this service'
-                    }
-                });
-                return;
+                throw (0, errorHelpers_1.reviewExists)(req.body.caseId);
             }
             if (error.message.includes('not found') || error.message.includes('not completed')) {
-                res.status(404).json({
-                    success: false,
-                    error: {
-                        code: 'CASE_NOT_FOUND',
-                        message: 'Case not found or not completed'
-                    }
-                });
-                return;
+                throw (0, errorHelpers_1.caseNotFound)(req.body.caseId);
             }
         }
-        res.status(500).json({
-            success: false,
-            error: {
-                code: 'INTERNAL_ERROR',
-                message: 'Failed to create review'
-            }
-        });
+        throw error;
     }
 };
 exports.createReview = createReview;
@@ -101,14 +67,7 @@ const getProviderReviews = async (req, res) => {
         const { providerId } = req.params;
         const { page = 1, limit = 10 } = req.query;
         if (!providerId) {
-            res.status(400).json({
-                success: false,
-                error: {
-                    code: 'BAD_REQUEST',
-                    message: 'Provider ID is required'
-                }
-            });
-            return;
+            throw (0, errorHelpers_1.missingParameters)(['providerId']);
         }
         const result = await reviewService.getProviderReviews(providerId, Number(page), Number(limit));
         res.json({
@@ -125,14 +84,7 @@ const getProviderReviews = async (req, res) => {
         });
     }
     catch (error) {
-        logger_1.default.error('❌ Error getting provider reviews:', error);
-        res.status(500).json({
-            success: false,
-            error: {
-                code: 'INTERNAL_ERROR',
-                message: 'Failed to get reviews'
-            }
-        });
+        throw error;
     }
 };
 exports.getProviderReviews = getProviderReviews;
@@ -140,14 +92,7 @@ const getProviderReviewStats = async (req, res) => {
     try {
         const { providerId } = req.params;
         if (!providerId) {
-            res.status(400).json({
-                success: false,
-                error: {
-                    code: 'BAD_REQUEST',
-                    message: 'Provider ID is required'
-                }
-            });
-            return;
+            throw (0, errorHelpers_1.missingParameters)(['providerId']);
         }
         const stats = await reviewService.getProviderReviewStats(providerId);
         res.json({
@@ -156,14 +101,7 @@ const getProviderReviewStats = async (req, res) => {
         });
     }
     catch (error) {
-        logger_1.default.error('❌ Error getting provider review stats:', error);
-        res.status(500).json({
-            success: false,
-            error: {
-                code: 'INTERNAL_ERROR',
-                message: 'Failed to get review statistics'
-            }
-        });
+        throw error;
     }
 };
 exports.getProviderReviewStats = getProviderReviewStats;
@@ -172,24 +110,10 @@ const canReviewCase = async (req, res) => {
         const userId = req.user?.id;
         const { caseId } = req.params;
         if (!userId) {
-            res.status(401).json({
-                success: false,
-                error: {
-                    code: 'UNAUTHORIZED',
-                    message: 'User not authenticated'
-                }
-            });
-            return;
+            throw (0, errorHelpers_1.unauthorized)('User not authenticated');
         }
         if (!caseId) {
-            res.status(400).json({
-                success: false,
-                error: {
-                    code: 'BAD_REQUEST',
-                    message: 'Case ID is required'
-                }
-            });
-            return;
+            throw (0, errorHelpers_1.missingParameters)(['caseId']);
         }
         const canReview = await reviewService.canReviewCase(caseId, userId);
         res.json({
@@ -198,14 +122,7 @@ const canReviewCase = async (req, res) => {
         });
     }
     catch (error) {
-        logger_1.default.error('❌ Error checking review eligibility:', error);
-        res.status(500).json({
-            success: false,
-            error: {
-                code: 'INTERNAL_ERROR',
-                message: 'Failed to check review eligibility'
-            }
-        });
+        throw error;
     }
 };
 exports.canReviewCase = canReviewCase;
@@ -229,29 +146,34 @@ const getPendingReviews = async (req, res) => {
         });
     }
     catch (error) {
-        logger_1.default.error('❌ Error getting pending reviews:', error);
-        res.status(500).json({
-            success: false,
-            error: {
-                code: 'INTERNAL_ERROR',
-                message: 'Failed to get pending reviews'
-            }
-        });
+        throw error;
     }
 };
 exports.getPendingReviews = getPendingReviews;
+const updateProviderRating = async (req, res) => {
+    try {
+        const { providerId } = req.params;
+        if (!providerId) {
+            throw (0, errorHelpers_1.missingParameters)(['providerId']);
+        }
+        await reviewService.updateProviderRating(providerId);
+        res.json({
+            success: true,
+            data: {
+                message: 'Provider rating updated successfully'
+            }
+        });
+    }
+    catch (error) {
+        throw error;
+    }
+};
+exports.updateProviderRating = updateProviderRating;
 const sendReviewRequest = async (req, res) => {
     try {
         const { caseId, customerId, providerName } = req.body;
         if (!caseId || !customerId || !providerName) {
-            res.status(400).json({
-                success: false,
-                error: {
-                    code: 'BAD_REQUEST',
-                    message: 'Missing required fields: caseId, customerId, providerName'
-                }
-            });
-            return;
+            throw (0, errorHelpers_1.missingParameters)(['caseId', 'customerId', 'providerName']);
         }
         await reviewService.sendReviewRequest(caseId, customerId, providerName);
         res.json({
@@ -262,14 +184,7 @@ const sendReviewRequest = async (req, res) => {
         });
     }
     catch (error) {
-        logger_1.default.error('❌ Error sending review request:', error);
-        res.status(500).json({
-            success: false,
-            error: {
-                code: 'INTERNAL_ERROR',
-                message: 'Failed to send review request'
-            }
-        });
+        throw error;
     }
 };
 exports.sendReviewRequest = sendReviewRequest;

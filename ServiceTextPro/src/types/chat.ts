@@ -2,6 +2,7 @@ export interface Message {
   id: string;
   conversationId: string;
   senderType: 'customer' | 'provider' | 'system';
+  senderId?: string;  // ID of the user who sent the message
   senderName: string;
   message: string;
   messageType?: 'text' | 'system' | 'survey_request' | 'case_created' | 'case_template' | 'service_request';

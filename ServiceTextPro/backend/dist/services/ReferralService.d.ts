@@ -1,4 +1,3 @@
-import { SQLiteDatabase } from '../models/SQLiteDatabase';
 export interface ReferralCode {
     id: string;
     userId: string;
@@ -51,7 +50,7 @@ export interface ReferralStats {
 }
 export declare class ReferralService {
     private db;
-    constructor(db: SQLiteDatabase);
+    constructor(db: any);
     private generateId;
     private generateReferralCode;
     getOrCreateReferralCode(userId: string): Promise<string>;

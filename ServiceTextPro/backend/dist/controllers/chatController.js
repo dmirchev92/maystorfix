@@ -3,20 +3,21 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getUserPublicId = exports.getUnifiedMessages = exports.getUserConversations = exports.markAsRead = exports.getProviderConversations = exports.getConversation = exports.getMessages = exports.getAllMessages = exports.sendMessage = exports.startConversation = void 0;
-const SQLiteDatabase_1 = require("../models/SQLiteDatabase");
+exports.getUserPublicId = exports.getUnifiedMessages = exports.getUserConversations = exports.markAsRead = exports.updateConversation = exports.getProviderConversations = exports.getConversation = exports.getMessages = exports.getAllMessages = exports.sendMessage = exports.startConversation = void 0;
+const DatabaseFactory_1 = require("../models/DatabaseFactory");
 const logger_1 = __importDefault(require("../utils/logger"));
 const types_1 = require("../types");
-const db = new SQLiteDatabase_1.SQLiteDatabase();
+const db = DatabaseFactory_1.DatabaseFactory.getDatabase();
 const startConversation = async (req, res, next) => {
     try {
         console.log('📥 Chat endpoint hit! Method:', req.method, 'URL:', req.url);
         console.log('📥 Headers:', JSON.stringify(req.headers, null, 2));
         console.log('📥 Received request body:', JSON.stringify(req.body, null, 2));
         console.log('📥 Body type:', typeof req.body, 'Is empty?', Object.keys(req.body || {}).length === 0);
-        const { providerId, customerName, customerEmail, customerPhone } = req.body;
+        const { providerId, customerId, customerName, customerEmail, customerPhone } = req.body;
         console.log('🔍 Extracted fields:', {
             providerId: providerId || 'MISSING',
+            customerId: customerId || 'null (unauthenticated)',
             customerName: customerName || 'MISSING',
             customerEmail: customerEmail || 'MISSING',
             customerPhone: customerPhone || 'MISSING'
@@ -30,14 +31,23 @@ const startConversation = async (req, res, next) => {
             });
             throw new types_1.ServiceTextProError('Provider ID, customer name, and email are required', 'BAD_REQUEST', 400);
         }
-        console.log('🗨️ Starting conversation:', { providerId, customerName, customerEmail });
+        console.log('🗨️ Starting conversation:', { providerId, customerId, customerName, customerEmail });
         const conversationId = await db.createOrGetConversation({
             providerId,
+            customerId,
             customerName,
             customerEmail,
             customerPhone
         });
         console.log('✅ Conversation created/found:', conversationId);
+        const io = req.app.get('io');
+        if (io) {
+            io.to(`user-${providerId}`).emit('conversations_updated');
+            if (customerId) {
+                io.to(`user-${customerId}`).emit('conversations_updated');
+            }
+            console.log('📡 Emitted conversations_updated event');
+        }
         res.status(201).json({
             success: true,
             data: { conversationId }
@@ -88,6 +98,10 @@ const sendMessage = async (req, res, next) => {
                     customerName: conversation.customer_name,
                     customerEmail: conversation.customer_email
                 });
+                io.to(`user-${conversation.provider_id}`).emit('conversations_updated');
+                if (conversation.customer_id) {
+                    io.to(`user-${conversation.customer_id}`).emit('conversations_updated');
+                }
             }
             console.log('📡 WebSocket message emitted to conversation and user rooms');
         }
@@ -200,6 +214,38 @@ const getProviderConversations = async (req, res, next) => {
     }
 };
 exports.getProviderConversations = getProviderConversations;
+const updateConversation = async (req, res, next) => {
+    try {
+        const { conversationId } = req.params;
+        const { customerName, customerEmail, customerPhone } = req.body;
+        console.log('🔄 Updating conversation:', { conversationId, customerName, customerEmail, customerPhone });
+        if (!conversationId) {
+            throw new types_1.ServiceTextProError('Conversation ID is required', 'BAD_REQUEST', 400);
+        }
+        await new Promise((resolve, reject) => {
+            db._db.run(`UPDATE marketplace_conversations 
+         SET customer_name = COALESCE(?, customer_name),
+             customer_email = COALESCE(?, customer_email),
+             customer_phone = COALESCE(?, customer_phone)
+         WHERE id = ?`, [customerName, customerEmail, customerPhone, conversationId], (err) => {
+                if (err)
+                    reject(err);
+                else
+                    resolve();
+            });
+        });
+        console.log('✅ Conversation updated successfully');
+        res.json({
+            success: true,
+            data: { message: 'Conversation updated' }
+        });
+    }
+    catch (error) {
+        logger_1.default.error('Error updating conversation:', error);
+        next(error);
+    }
+};
+exports.updateConversation = updateConversation;
 const markAsRead = async (req, res, next) => {
     try {
         const { conversationId } = req.params;
@@ -253,11 +299,13 @@ const getUserConversations = async (req, res, next) => {
             customerPhone: conv.customer_phone || '',
             customerName: conv.customer_name || 'Неизвестен клиент',
             customerEmail: conv.customer_email || '',
+            serviceProviderName: conv.service_provider_name || conv.serviceProviderName || 'Неизвестен специалист',
+            serviceCategory: conv.service_category || conv.serviceCategory || null,
             status: conv.status === 'active' ? 'ai_active' : conv.status,
             lastActivity: conv.last_message_at,
             conversationType: conv.conversation_type,
-            messageCount: conv.message_count || 0,
-            unreadCount: conv.unread_count || 0,
+            messageCount: parseInt(conv.message_count) || 0,
+            unreadCount: parseInt(conv.unread_count) || 0,
             lastMessage: conv.last_message_content || null,
             messages: []
         }));
@@ -310,23 +358,17 @@ exports.getUnifiedMessages = getUnifiedMessages;
 const getUserPublicId = async (req, res, next) => {
     try {
         const { userId } = req.params;
-        const DBClass = require('../models/SQLiteDatabase').SQLiteDatabase;
-        const db = new DBClass();
         let targetUserId = userId;
         if (userId.startsWith('device_')) {
             try {
-                const mapped = await new Promise((resolve, reject) => {
-                    db.db.get(`SELECT id FROM users WHERE role = 'tradesperson' ORDER BY created_at DESC LIMIT 1`, [], (err, row) => {
-                        if (err)
-                            reject(err);
-                        else
-                            resolve(row);
-                    });
-                });
-                if (mapped?.id)
-                    targetUserId = mapped.id;
+                const result = await db.query(`SELECT id FROM users WHERE role = $1 ORDER BY created_at DESC LIMIT 1`, ['tradesperson']);
+                if (result.rows && result.rows.length > 0 && result.rows[0].id) {
+                    targetUserId = result.rows[0].id;
+                }
             }
-            catch { }
+            catch (err) {
+                logger_1.default.warn('Failed to map device ID to tradesperson:', err);
+            }
         }
         const existingUser = await db.findUserById(targetUserId);
         if (!existingUser) {

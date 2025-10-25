@@ -296,12 +296,9 @@ export class SQLiteDatabase {
           FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
 
-      -- Drop old chat_tokens table if it exists with wrong structure
-      DROP TABLE IF EXISTS chat_tokens;
-      
       -- Chat Tokens Table
       -- Stores dynamic tokens for chat sessions with automatic lifecycle management
-      CREATE TABLE chat_tokens (
+      CREATE TABLE IF NOT EXISTS chat_tokens (
           id TEXT PRIMARY KEY,
           token TEXT UNIQUE NOT NULL,
           user_id TEXT NOT NULL,
@@ -1123,20 +1120,98 @@ export class SQLiteDatabase {
     console.log('🔍 customerId value:', data.customerId, 'type:', typeof data.customerId);
     
     // Now check if conversation already exists using original providerId
-    this._db.get(
-      `SELECT id FROM marketplace_conversations 
-       WHERE provider_id = ? AND customer_email = ?`,
-      [data.providerId, data.customerEmail],
-      (err, row: any) => {
+    // Priority: 1) Existing conversation with this customer_id, 2) By email (even if customer_id is null), 3) Recent unauthenticated conversation
+    const query = data.customerId 
+      ? `SELECT id FROM marketplace_conversations 
+         WHERE provider_id = ? AND (
+           customer_id = ? OR 
+           (customer_id IS NULL AND customer_email = ?) OR
+           (customer_id IS NULL AND (customer_email = '' OR customer_email IS NULL))
+         )
+         ORDER BY 
+           CASE WHEN customer_id = ? THEN 1 
+                WHEN customer_id IS NULL AND customer_email = ? THEN 2
+                WHEN customer_id IS NULL THEN 3 
+                ELSE 4 
+           END,
+           created_at DESC 
+         LIMIT 1`
+      : `SELECT id FROM marketplace_conversations 
+         WHERE provider_id = ? AND customer_email = ?`;
+    
+    const params = data.customerId 
+      ? [data.providerId, data.customerId, data.customerEmail, data.customerId, data.customerEmail]
+      : [data.providerId, data.customerEmail];
+    
+    console.log('🔍 Executing query:', query);
+    console.log('🔍 Query params:', params);
+    
+    this._db.get(query, params, (err, row: any) => {
         if (err) {
           reject(err);
           return;
         }
 
         if (row) {
-          // Conversation exists, return its ID
+          // Conversation exists
           console.log('✅ Found existing conversation:', row.id);
-          resolve(row.id);
+          
+          // If user is now authenticated (has customerId) and conversation doesn't have it yet, update it
+          if (data.customerId) {
+            this._db.get(
+              `SELECT customer_id, customer_name FROM marketplace_conversations WHERE id = ?`,
+              [row.id],
+              (checkErr, convRow: any) => {
+                if (checkErr) {
+                  console.error('Error checking conversation:', checkErr);
+                  resolve(row.id);
+                  return;
+                }
+                
+                // Update if customer_id is null (was unauthenticated) or customer name needs updating
+                if (!convRow.customer_id || convRow.customer_name === 'Chat Customer') {
+                  console.log('🔄 Updating conversation with authenticated user info...');
+                  this._db.run(
+                    `UPDATE marketplace_conversations 
+                     SET customer_id = ?, customer_name = ?, customer_email = ?, customer_phone = ?
+                     WHERE id = ?`,
+                    [data.customerId, data.customerName, data.customerEmail, data.customerPhone, row.id],
+                    (updateErr) => {
+                      if (updateErr) {
+                        console.error('Error updating conversation:', updateErr);
+                        resolve(row.id);
+                      } else {
+                        console.log('✅ Updated conversation with user:', data.customerId, data.customerName);
+                        
+                        // Send welcome message if this conversation was just linked to an authenticated user
+                        const welcomeMessage = 'Здравейте! Извинявам се, че пропуснах обаждането Ви. Ще Ви се обадя възможно най-скоро.\n\nАко не Ви е трудно, моля опишете проблема тук и ще Ви отговоря при първа възможност. Благодаря за разбирането! 🙏';
+                        const messageId = `msg_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+                        
+                        this._db.run(
+                          `INSERT INTO marketplace_chat_messages (
+                            id, conversation_id, sender_type, sender_name, message, message_type, sent_at
+                          ) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+                          [messageId, row.id, 'provider', 'Специалист', welcomeMessage, 'text'],
+                          (msgErr) => {
+                            if (msgErr) {
+                              console.error('❌ Failed to send welcome message:', msgErr);
+                            } else {
+                              console.log('✅ Sent welcome message to conversation:', row.id);
+                            }
+                            resolve(row.id);
+                          }
+                        );
+                      }
+                    }
+                  );
+                } else {
+                  resolve(row.id);
+                }
+              }
+            );
+          } else {
+            resolve(row.id);
+          }
         } else {
           // Create new conversation with original providerId and customerId
           const conversationId = this.generateId();
@@ -1320,11 +1395,13 @@ export class SQLiteDatabase {
     return new Promise((resolve, reject) => {
       this._db.all(
         `SELECT c.*, 
+                COALESCE(cu.first_name || ' ' || cu.last_name, c.customer_name) as customer_name,
                 COUNT(m.id) as message_count,
                 COUNT(CASE WHEN m.sender_type = 'customer' AND m.is_read = 0 THEN 1 END) as unread_count,
                 (SELECT message FROM marketplace_chat_messages WHERE conversation_id = c.id ORDER BY sent_at DESC LIMIT 1) as last_message
          FROM marketplace_conversations c
          LEFT JOIN marketplace_chat_messages m ON c.id = m.conversation_id
+         LEFT JOIN users cu ON c.customer_id = cu.id
          WHERE c.provider_id = ?
          GROUP BY c.id
          ORDER BY c.last_message_at DESC`,
@@ -1355,7 +1432,7 @@ export class SQLiteDatabase {
           'marketplace' as conversation_type,
           mc.id,
           mc.customer_phone,
-          mc.customer_name,
+          COALESCE(cu.first_name || ' ' || cu.last_name, mc.customer_name) as customer_name,
           mc.customer_email,
           mc.provider_id,
           mc.customer_id,
@@ -1371,6 +1448,7 @@ export class SQLiteDatabase {
         LEFT JOIN marketplace_chat_messages mm ON mc.id = mm.conversation_id
         LEFT JOIN service_provider_profiles p ON mc.provider_id = p.user_id
         LEFT JOIN users u ON mc.provider_id = u.id
+        LEFT JOIN users cu ON mc.customer_id = cu.id
         WHERE mc.provider_id = ? OR mc.customer_id = ?
         GROUP BY mc.id
         

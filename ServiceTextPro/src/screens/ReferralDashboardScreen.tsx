@@ -65,7 +65,7 @@ const ReferralDashboardScreen: React.FC = () => {
         return;
       }
 
-      const response = await fetch('http://192.168.0.129:3000/api/v1/referrals/dashboard', {
+      const response = await fetch('https://maystorfix.com/api/v1/referrals/dashboard', {
         headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json',
@@ -76,7 +76,7 @@ const ReferralDashboardScreen: React.FC = () => {
         throw new Error('Неуспешно зареждане на данните');
       }
 
-      const data = await response.json();
+      const data: any = await response.json();
       setDashboard(data.data);
     } catch (err) {
       console.error('Error fetching referral dashboard:', err);

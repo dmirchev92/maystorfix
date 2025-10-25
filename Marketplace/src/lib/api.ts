@@ -1,7 +1,32 @@
 import axios, { AxiosInstance, AxiosResponse } from 'axios'
 
 // API client configuration - connects to your existing backend
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://192.168.0.129:3000/api/v1'
+// Whitelist of allowed hostnames for security
+const ALLOWED_HOSTS = ['46.224.11.139', '192.168.0.129', 'localhost', '127.0.0.1']
+
+const getApiUrl = (): string => {
+  // Always prefer environment variable (most secure)
+  if (process.env.NEXT_PUBLIC_API_URL) {
+    return process.env.NEXT_PUBLIC_API_URL
+  }
+  
+  // Server-side rendering - use production URL
+  if (typeof window === 'undefined') {
+    return 'https://maystorfix.com/api/v1'
+  }
+  
+  // Client-side - validate hostname against whitelist
+  const hostname = window.location.hostname
+  if (ALLOWED_HOSTS.includes(hostname)) {
+    return `http://${hostname}:3000/api/v1`
+  }
+  
+  // Fallback to safe default if hostname not whitelisted
+  console.warn('Hostname not whitelisted, using default API URL')
+  return 'https://maystorfix.com/api/v1'
+}
+
+const API_BASE_URL = getApiUrl()
 
 class ApiClient {
   private client: AxiosInstance
@@ -235,6 +260,91 @@ class ApiClient {
 
   async getMarketplaceConversation(conversationId: string) {
     return this.client.get(`/chat/conversations/${conversationId}`)
+  }
+
+  // ==================== CHAT API V2 ====================
+  // New professional chat API endpoints
+
+  /**
+   * Get all conversations for the authenticated user
+   */
+  async getConversationsV2(params?: { limit?: number; offset?: number }) {
+    console.log('💬 Chat API V2 - Getting conversations')
+    return this.client.get('/chat/conversations', { params })
+  }
+
+  /**
+   * Create a new conversation (V2)
+   */
+  async createConversationV2(data: {
+    providerId: string
+    customerName: string
+    customerEmail: string
+    customerPhone?: string
+    initialMessage?: string
+  }) {
+    console.log('💬 Chat API V2 - Creating conversation:', data)
+    return this.client.post('/chat/conversations', data)
+  }
+
+  /**
+   * Get a specific conversation by ID (V2)
+   */
+  async getConversationV2(conversationId: string) {
+    console.log('💬 Chat API V2 - Getting conversation:', conversationId)
+    return this.client.get(`/chat/conversations/${conversationId}`)
+  }
+
+  /**
+   * Get messages for a conversation (V2)
+   */
+  async getMessagesV2(conversationId: string, params?: { limit?: number; offset?: number }) {
+    console.log('💬 Chat API V2 - Getting messages for:', conversationId)
+    return this.client.get(`/chat/conversations/${conversationId}/messages`, { params })
+  }
+
+  /**
+   * Send a message in a conversation (V2)
+   */
+  async sendMessageV2(conversationId: string, data: {
+    type: 'text' | 'image' | 'file' | 'system'
+    body: string
+    attachments?: string[]
+  }) {
+    console.log('💬 Chat API V2 - Sending message to:', conversationId)
+    return this.client.post(`/chat/conversations/${conversationId}/messages`, data)
+  }
+
+  /**
+   * Mark conversation as read (V2)
+   */
+  async markConversationReadV2(conversationId: string) {
+    console.log('💬 Chat API V2 - Marking conversation as read:', conversationId)
+    return this.client.post(`/chat/conversations/${conversationId}/read`)
+  }
+
+  /**
+   * Edit a message (V2)
+   */
+  async editMessageV2(messageId: string, body: string) {
+    console.log('💬 Chat API V2 - Editing message:', messageId)
+    return this.client.patch(`/chat/messages/${messageId}`, { body })
+  }
+
+  /**
+   * Delete a message (V2)
+   */
+  async deleteMessageV2(messageId: string) {
+    console.log('💬 Chat API V2 - Deleting message:', messageId)
+    return this.client.delete(`/chat/messages/${messageId}`)
+  }
+
+  /**
+   * Update message receipt (V2)
+   */
+  async updateReceiptV2(messageId: string, status: 'delivered' | 'read') {
+    console.log('💬 Chat API V2 - Updating receipt for:', messageId, 'to', status)
+    return this.client.post(`/chat/messages/${messageId}/receipts`, { status })
   }
 
   // Case Management API Methods (Updated to new endpoints)

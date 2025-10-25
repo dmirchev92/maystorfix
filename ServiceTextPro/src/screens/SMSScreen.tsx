@@ -12,6 +12,8 @@ import {
 } from 'react-native';
 import { SMSService } from '../services/SMSService';
 import { ApiService } from '../services/ApiService';
+import NotificationService from '../services/NotificationService';
+import { SocketIOService } from '../services/SocketIOService';
 
 interface SMSStats {
   isEnabled: boolean;
@@ -38,21 +40,53 @@ function SMSScreen() {
   const [autoRefreshInterval, setAutoRefreshInterval] = useState<any>(null);
 
   const smsService = SMSService.getInstance();
+  const socketService = SocketIOService.getInstance();
 
   useEffect(() => {
     loadSMSData();
     
-    // Set up auto-refresh every 10 seconds to check for token updates
+    // Set up Socket.IO listener for real-time SMS config updates
+    const handleSMSConfigUpdate = async (data: any) => {
+      console.log('🔔 Received SMS config update via Socket.IO:', data);
+      
+      // Refresh config from API to get latest state
+      await smsService.refreshConfigFromAPI();
+      const stats = smsService.getStats();
+      
+      console.log('✅ SMS config updated in real-time:', stats);
+      setSmsStats(stats);
+      
+      // Also refresh the message with current link
+      const messageWithLink = await smsService.getMessageWithCurrentLink();
+      setDisplayText(messageWithLink);
+    };
+    
+    socketService.onSMSConfigUpdate(handleSMSConfigUpdate);
+    console.log('👂 Socket.IO listener registered for SMS config updates');
+    
+    // Set up auto-refresh every 30 seconds to sync with marketplace (fallback)
     const interval = setInterval(async () => {
-      console.log('🔄 Auto-refreshing token from backend...');
+      console.log('🔄 Auto-syncing SMS config from backend...');
       try {
-        // Only refresh the token and display text, not the entire SMS data
+        // Refresh config from API to sync with marketplace changes
+        await smsService.refreshConfigFromAPI();
+        const config = smsService.getConfig();
+        const stats = smsService.getStats();
+        
+        console.log('📊 Auto-sync - Old state:', smsStats.isEnabled);
+        console.log('📊 Auto-sync - New state:', stats.isEnabled);
+        
+        setSmsStats(stats);
+        
+        // Also refresh the message with current link
         const messageWithLink = await smsService.getMessageWithCurrentLink();
         setDisplayText(messageWithLink);
+        
+        console.log('✅ Auto-sync complete, state updated');
       } catch (error) {
-        console.log('⚠️ Auto-refresh failed:', error);
+        console.log('⚠️ Auto-sync failed:', error);
       }
-    }, 10000); // 10 seconds
+    }, 30000); // 30 seconds
     
     setAutoRefreshInterval(interval);
     
@@ -80,12 +114,16 @@ function SMSScreen() {
       // Reset template to Latin version (this is fast)
       await smsService.resetMessageTemplate();
       
-      // Get config synchronously (no network calls)
+      // Refresh config from API to sync with web app
+      console.log('🔄 Refreshing config from backend API...');
+      await smsService.refreshConfigFromAPI();
+      
+      // Get config after refresh
       const config = smsService.getConfig();
       const stats = smsService.getStats();
       const perms = await smsService.checkPermissions();
       
-      console.log('📊 SMS config loaded:', config);
+      console.log('📊 SMS config loaded (synced with backend):', config);
       
       setSmsStats(stats);
       setMessageText(config.message); // Template with [chat_link] placeholder for editing
@@ -132,9 +170,42 @@ function SMSScreen() {
   };
 
   const handleRefresh = async () => {
+    console.log('🔄 SMSScreen - Manual refresh triggered');
     setIsRefreshing(true);
     await loadSMSData();
+    console.log('✅ SMSScreen - Manual refresh completed');
     setIsRefreshing(false);
+  };
+
+  const testNotifications = async () => {
+    try {
+      const notificationService = NotificationService.getInstance();
+      
+      // Test chat notification
+      await notificationService.showChatNotification({
+        conversationId: 'test_123',
+        senderName: 'Test Customer',
+        message: 'This is a test notification message!',
+        timestamp: new Date().toISOString(),
+      });
+      
+      Alert.alert('✅ Success', 'Test chat notification sent!');
+      
+      // Test case notification after 3 seconds
+      setTimeout(async () => {
+        await notificationService.showCaseNotification({
+          caseId: 'case_456',
+          customerName: 'Jane Doe',
+          serviceType: 'Plumbing',
+          description: 'Need urgent plumbing repair',
+          priority: 'urgent',
+        });
+      }, 3000);
+      
+    } catch (error) {
+      console.error('❌ Error testing notifications:', error);
+      Alert.alert('❌ Error', 'Failed to send test notification');
+    }
   };
 
   const handleToggleSMS = async () => {
@@ -325,6 +396,14 @@ function SMSScreen() {
         <Text style={styles.title}>SMS Settings</Text>
         <Text style={styles.subtitle}>Automatic SMS for missed calls</Text>
       </View>
+
+      {/* Test Notifications Button */}
+      <TouchableOpacity
+        style={styles.testButton}
+        onPress={testNotifications}
+      >
+        <Text style={styles.testButtonText}>🔔 Test Notifications</Text>
+      </TouchableOpacity>
 
       {/* Status Card */}
       <View style={styles.statusCard}>
@@ -568,19 +647,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#2E7D32',
     padding: 20,
     paddingTop: 40,
-  },
-  testButton: {
-    backgroundColor: '#FF9800',
-    margin: 16,
-    marginTop: 0,
-    padding: 16,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  testButtonText: {
-    color: 'white',
-    fontSize: 16,
-    fontWeight: 'bold',
   },
   title: {
     color: 'white',
@@ -839,6 +905,25 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#1976D2',
     marginBottom: 8,
+  },
+  testButton: {
+    backgroundColor: '#9C27B0',
+    margin: 16,
+    marginTop: 0,
+    paddingVertical: 14,
+    paddingHorizontal: 24,
+    borderRadius: 8,
+    alignItems: 'center',
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.2,
+    shadowRadius: 2,
+  },
+  testButtonText: {
+    color: 'white',
+    fontSize: 16,
+    fontWeight: '600',
   },
   infoText: {
     fontSize: 14,

@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { useAuth } from '@/contexts/AuthContext'
 import { apiClient } from '@/lib/api'
 
 interface SurveyModalProps {
@@ -30,6 +31,7 @@ export default function SurveyModal({
   providerName,
   onSubmitSuccess
 }: SurveyModalProps) {
+  const { user } = useAuth()
   const [surveyData, setSurveyData] = useState<SurveyData>({
     rating: 0,
     comment: '',
@@ -160,6 +162,12 @@ export default function SurveyModal({
     
     if (surveyData.rating === 0) {
       setError('Моля поставете поне една оценка от категориите по-долу')
+      return
+    }
+
+    // Prevent Service Providers from reviewing themselves
+    if (user?.id === providerId) {
+      setError('❌ Грешка: Не можете да оставите оценка за себе си като специалист.')
       return
     }
 

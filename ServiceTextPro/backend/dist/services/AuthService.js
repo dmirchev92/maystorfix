@@ -42,7 +42,8 @@ const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const uuid_1 = require("uuid");
 const config_1 = __importDefault(require("../utils/config"));
 const logger_1 = __importStar(require("../utils/logger"));
-const SQLiteDatabase_1 = require("../models/SQLiteDatabase");
+const DatabaseFactory_1 = require("../models/DatabaseFactory");
+const SecurityEnhancementServiceSimple_1 = __importDefault(require("./SecurityEnhancementServiceSimple"));
 const types_1 = require("../types");
 class AuthService {
     constructor() {
@@ -51,7 +52,8 @@ class AuthService {
         this.jwtExpiresIn = config_1.default.security.jwt.expiresIn;
         this.jwtRefreshExpiresIn = config_1.default.security.jwt.refreshExpiresIn;
         this.bcryptRounds = config_1.default.security.bcrypt.rounds;
-        this.database = new SQLiteDatabase_1.SQLiteDatabase();
+        this.database = DatabaseFactory_1.DatabaseFactory.getDatabase();
+        this.securityService = SecurityEnhancementServiceSimple_1.default.getInstance();
     }
     async register(userData) {
         try {
@@ -95,14 +97,20 @@ class AuthService {
             const savedUser = { ...user, id: userId };
             if (savedUser.role === types_1.UserRole.TRADESPERSON) {
                 try {
+                    logger_1.default.info('🔍 Registration data received', {
+                        companyName: userData.companyName,
+                        serviceCategory: userData.serviceCategory,
+                        neighborhood: userData.neighborhood,
+                        hasNeighborhood: !!userData.neighborhood
+                    });
                     const defaultProfileData = {
-                        businessName: `${savedUser.firstName} ${savedUser.lastName}`,
+                        businessName: userData.companyName || `${savedUser.firstName} ${savedUser.lastName}`,
                         serviceCategory: userData.serviceCategory || 'handyman',
                         description: 'Professional service provider. Profile completion pending.',
                         experienceYears: 0,
                         hourlyRate: 0,
                         city: 'София',
-                        neighborhood: '',
+                        neighborhood: userData.neighborhood || '',
                         address: '',
                         latitude: null,
                         longitude: null,
@@ -113,6 +121,11 @@ class AuthService {
                         isVerified: false,
                         isActive: true
                     };
+                    logger_1.default.info('🔍 Profile data to be saved', {
+                        businessName: defaultProfileData.businessName,
+                        serviceCategory: defaultProfileData.serviceCategory,
+                        neighborhood: defaultProfileData.neighborhood
+                    });
                     await this.database.createOrUpdateProviderProfile(savedUser.id, defaultProfileData);
                     logger_1.default.info('Auto-created service provider profile', {
                         userId: savedUser.id,
@@ -146,9 +159,42 @@ class AuthService {
     }
     async login(credentials) {
         try {
+            const ipAddress = credentials.ipAddress || 'unknown';
+            const bruteForceCheck = await this.securityService.checkBruteForceProtection(credentials.email, ipAddress);
+            if (!bruteForceCheck.allowed) {
+                logger_1.default.warn('🚨 Login blocked by brute force protection', {
+                    email: this.maskEmail(credentials.email),
+                    ipAddress: this.maskIP(ipAddress),
+                    reason: bruteForceCheck.reason
+                });
+                throw new types_1.ServiceTextProError(bruteForceCheck.reason || 'Too many failed attempts', 'BRUTE_FORCE_PROTECTION', 429);
+            }
             const user = await this.findUserByEmail(credentials.email);
             if (!user) {
-                throw new types_1.ServiceTextProError('Invalid credentials', 'INVALID_CREDENTIALS', 401);
+                this.securityService.recordFailedLogin(credentials.email, ipAddress);
+                const securityCheck = await this.securityService.checkBruteForceProtection(credentials.email, ipAddress);
+                const emailRemaining = securityCheck.emailRemaining || 0;
+                let dynamicMessage = 'Invalid credentials.';
+                if (emailRemaining > 0) {
+                    if (emailRemaining === 1) {
+                        dynamicMessage += ` ⚠️ WARNING: This account will be locked after 1 more failed attempt.`;
+                    }
+                    else {
+                        dynamicMessage += ` You have ${emailRemaining} attempts remaining before this account is locked for 15 minutes.`;
+                    }
+                    if (emailRemaining <= 3) {
+                        dynamicMessage += ` 💡 Tip: If you forgot your password, consider using the "Forgot Password" option to reset it instead of risking account lockout.`;
+                    }
+                }
+                const error = new types_1.ServiceTextProError(dynamicMessage, 'INVALID_CREDENTIALS', 401);
+                error.debugInfo = securityCheck.debugInfo;
+                error.securityInfo = {
+                    emailAttempts: securityCheck.emailAttempts,
+                    ipAttempts: securityCheck.ipAttempts,
+                    emailRemaining: securityCheck.emailRemaining,
+                    ipRemaining: securityCheck.ipRemaining
+                };
+                throw error;
             }
             if (user.status === types_1.UserStatus.SUSPENDED) {
                 throw new types_1.ServiceTextProError('Account suspended', 'ACCOUNT_SUSPENDED', 403);
@@ -158,8 +204,45 @@ class AuthService {
             }
             const isPasswordValid = await bcryptjs_1.default.compare(credentials.password, user.passwordHash);
             if (!isPasswordValid) {
-                throw new types_1.ServiceTextProError('Invalid credentials', 'INVALID_CREDENTIALS', 401);
+                this.securityService.recordFailedLogin(credentials.email, ipAddress);
+                const securityCheck = await this.securityService.checkBruteForceProtection(credentials.email, ipAddress);
+                logger_1.default.warn('🚨 Failed login attempt', {
+                    email: this.maskEmail(credentials.email),
+                    ipAddress: this.maskIP(ipAddress),
+                    userId: user.id,
+                    emailAttempts: securityCheck.emailAttempts,
+                    ipAttempts: securityCheck.ipAttempts,
+                    emailRemaining: securityCheck.emailRemaining,
+                    ipRemaining: securityCheck.ipRemaining
+                });
+                const emailRemaining = securityCheck.emailRemaining || 0;
+                const ipRemaining = securityCheck.ipRemaining || 0;
+                let dynamicMessage = 'Invalid credentials.';
+                if (emailRemaining > 0) {
+                    if (emailRemaining === 1) {
+                        dynamicMessage += ` ⚠️ WARNING: This account will be locked after 1 more failed attempt.`;
+                    }
+                    else {
+                        dynamicMessage += ` You have ${emailRemaining} attempts remaining before this account is locked for 15 minutes.`;
+                    }
+                    if (emailRemaining <= 3) {
+                        dynamicMessage += ` 💡 Tip: If you forgot your password, consider using the "Forgot Password" option to reset it instead of risking account lockout.`;
+                    }
+                }
+                if (ipRemaining <= 5 && ipRemaining > 0) {
+                    dynamicMessage += ` Your location has ${ipRemaining} attempts remaining before being restricted for 1 hour.`;
+                }
+                const error = new types_1.ServiceTextProError(dynamicMessage, 'INVALID_CREDENTIALS', 401);
+                error.debugInfo = securityCheck.debugInfo;
+                error.securityInfo = {
+                    emailAttempts: securityCheck.emailAttempts,
+                    ipAttempts: securityCheck.ipAttempts,
+                    emailRemaining: securityCheck.emailRemaining,
+                    ipRemaining: securityCheck.ipRemaining
+                };
+                throw error;
             }
+            this.securityService.clearFailedAttempts(credentials.email, ipAddress);
             if (!user.isGdprCompliant) {
                 throw new types_1.GDPRComplianceError('Account requires GDPR compliance update');
             }
@@ -323,12 +406,32 @@ class AuthService {
         return sanitizedUser;
     }
     parseExpirationTime(expiresIn) {
-        const match = expiresIn.match(/(\d+)([smhd])/);
-        if (!match)
-            return 900;
-        const [, value, unit] = match;
-        const multipliers = { s: 1, m: 60, h: 3600, d: 86400 };
-        return parseInt(value) * (multipliers[unit] || 60);
+        const match = expiresIn.match(/^(\d+)([smhd])$/);
+        if (!match) {
+            throw new Error(`Invalid expiration format: ${expiresIn}`);
+        }
+        const value = parseInt(match[1]);
+        const unit = match[2];
+        switch (unit) {
+            case 's': return value;
+            case 'm': return value * 60;
+            case 'h': return value * 60 * 60;
+            case 'd': return value * 60 * 60 * 24;
+            default: throw new Error(`Invalid time unit: ${unit}`);
+        }
+    }
+    maskEmail(email) {
+        const [local, domain] = email.split('@');
+        if (!domain)
+            return '***@***';
+        return `${local.substring(0, 2)}***@${domain}`;
+    }
+    maskIP(ipAddress) {
+        const parts = ipAddress.split('.');
+        if (parts.length === 4) {
+            return `${parts[0]}.${parts[1]}.${parts[2]}.***`;
+        }
+        return ipAddress.substring(0, Math.max(0, ipAddress.length - 3)) + '***';
     }
     async findUserByEmail(email) {
         return await this.database.findUserByEmail(email);

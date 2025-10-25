@@ -1,5 +1,7 @@
 'use client'
 
+export const dynamic = 'force-dynamic'
+
 import { useState, useEffect } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { Header } from '@/components/Header'
@@ -35,7 +37,7 @@ export default function SignupPage() {
   const validateReferralCode = async (code: string) => {
     try {
       console.log('🔍 Validating referral code:', code)
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://192.168.0.129:3000/api/v1'}/referrals/validate/${code}`)
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1'}/referrals/validate/${code}`)
       const data = await response.json()
       console.log('🔍 Referral validation response:', data)
       
@@ -92,7 +94,7 @@ export default function SignupPage() {
       console.log('📝 Sending registration data:', registrationData)
       console.log('🤝 Referral context:', { referralCode, referralValid, referrerName })
       
-      const signupResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://192.168.0.129:3000/api/v1'}/auth/register`, {
+      const signupResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1'}/auth/register`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -114,7 +116,7 @@ export default function SignupPage() {
       }
 
       // Create service provider profile
-      await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://192.168.0.129:3000/api/v1'}/marketplace/providers/profile`, {
+      await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1'}/marketplace/providers/profile`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -138,7 +140,7 @@ export default function SignupPage() {
             referrerName
           })
           
-          const referralResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://192.168.0.129:3000/api/v1'}/referrals/create`, {
+          const referralResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1'}/referrals/create`, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',

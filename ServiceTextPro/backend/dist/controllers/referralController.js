@@ -2,8 +2,8 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.validateReferralCode = exports.applyReward = exports.getAvailableRewards = exports.activateReferral = exports.createReferral = exports.trackProfileClick = exports.getReferralDashboard = exports.getReferralCode = void 0;
 const ReferralService_1 = require("../services/ReferralService");
-const SQLiteDatabase_1 = require("../models/SQLiteDatabase");
-const db = new SQLiteDatabase_1.SQLiteDatabase();
+const DatabaseFactory_1 = require("../models/DatabaseFactory");
+const db = DatabaseFactory_1.DatabaseFactory.getDatabase();
 const referralService = new ReferralService_1.ReferralService(db);
 const getReferralCode = async (req, res) => {
     try {

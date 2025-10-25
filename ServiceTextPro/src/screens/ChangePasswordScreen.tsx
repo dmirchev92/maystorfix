@@ -55,7 +55,7 @@ const ChangePasswordScreen: React.FC = () => {
       const AsyncStorage = require('@react-native-async-storage/async-storage').default;
       const token = await AsyncStorage.getItem('auth_token');
       
-      const response = await fetch('http://192.168.0.129:3000/api/v1/users/change-password', {
+      const response = await fetch('https://maystorfix.com/api/v1/users/change-password', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -79,7 +79,7 @@ const ChangePasswordScreen: React.FC = () => {
           ]
         );
       } else {
-        const errorData = await response.json();
+        const errorData: any = await response.json();
         Alert.alert('Грешка', errorData.error?.message || 'Неуспешна промяна на паролата');
       }
     } catch (error) {

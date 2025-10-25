@@ -290,6 +290,7 @@ export interface DatabaseConfig {
         username: string;
         password: string;
         ssl: boolean;
+        maxConnections: number;
     };
     mongodb: {
         uri: string;

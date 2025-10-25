@@ -174,6 +174,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess }) => {
         lastName: formData.lastName,
         phoneNumber: formData.phoneNumber,
         serviceCategory: formData.serviceCategory,
+        companyName: formData.companyName,
         role: 'tradesperson',
         gdprConsents: ['essential_service'],
       });

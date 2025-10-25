@@ -39,12 +39,17 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
 const express_validator_1 = require("express-validator");
 const express_rate_limit_1 = __importDefault(require("express-rate-limit"));
-const ViberBusinessService_1 = require("../services/ViberBusinessService");
-const LocalModels_1 = require("../models/LocalModels");
+const smsSecurityMiddleware_1 = require("../middleware/smsSecurityMiddleware");
 const logger_1 = __importStar(require("../utils/logger"));
 const router = (0, express_1.Router)();
-const viberService = new ViberBusinessService_1.ViberBusinessService();
-const database = new LocalModels_1.LocalDatabase();
+let viberService = null;
+try {
+    const { ViberBusinessService } = require('../services/ViberBusinessService');
+    viberService = new ViberBusinessService();
+}
+catch (error) {
+    logger_1.default.warn('ViberBusinessService not available:', error?.message || 'Unknown error');
+}
 const messagingLimiter = (0, express_rate_limit_1.default)({
     windowMs: 1 * 60 * 1000,
     max: 10,
@@ -206,7 +211,7 @@ router.get('/viber/account', async (req, res, next) => {
         next(error);
     }
 });
-router.post('/sms/send', messagingLimiter, [
+router.post('/sms/send', messagingLimiter, smsSecurityMiddleware_1.validateSMSRequest, [
     (0, express_validator_1.body)('phoneNumber').isString().notEmpty().withMessage('Phone number is required'),
     (0, express_validator_1.body)('message').isString().notEmpty().withMessage('Message is required'),
 ], async (req, res, next) => {

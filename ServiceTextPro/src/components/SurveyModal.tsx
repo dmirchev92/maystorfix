@@ -104,10 +104,10 @@ export default function SurveyModal({
       const token = await AsyncStorage.getItem('auth_token');
 
       // Get current user
-      const userResponse = await fetch('http://192.168.0.129:3000/api/v1/users/me', {
+      const userResponse = await fetch('https://maystorfix.com/api/v1/users/me', {
         headers: { 'Authorization': `Bearer ${token}` },
       });
-      const userData = await userResponse.json();
+      const userData: any = await userResponse.json();
       const user = userData.data?.user || userData.data;
 
       // Submit review
@@ -125,7 +125,7 @@ export default function SurveyModal({
 
       console.log('📤 Submitting review:', payload);
 
-      const response = await fetch('http://192.168.0.129:3000/api/v1/reviews', {
+      const response = await fetch('https://maystorfix.com/api/v1/reviews', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -134,7 +134,7 @@ export default function SurveyModal({
         body: JSON.stringify(payload),
       });
 
-      const result = await response.json();
+      const result: any = await response.json();
 
       if (result.success) {
         Alert.alert(

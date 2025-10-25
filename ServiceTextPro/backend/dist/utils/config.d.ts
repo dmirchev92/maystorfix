@@ -29,8 +29,17 @@ export declare const config: {
             credentials: boolean;
         };
         https: {
-            force: boolean;
+            enabled: boolean;
+            keyPath: string;
+            certPath: string;
             hstsMaxAge: number;
+        };
+        sms: {
+            dailyLimit: number;
+            rateLimitWindow: number;
+            rateLimitMax: number;
+            enableMonitoring: boolean;
+            suspiciousThreshold: number;
         };
     };
     database: DatabaseConfig;
@@ -39,12 +48,12 @@ export declare const config: {
         viber: ViberConfig;
         telegram: TelegramConfig;
         googleCloud: {
-            projectId: string | undefined;
-            keyFile: string | undefined;
+            projectId: string;
+            keyFile: string;
         };
         azure: {
-            textAnalyticsKey: string | undefined;
-            textAnalyticsEndpoint: string | undefined;
+            textAnalyticsKey: string;
+            textAnalyticsEndpoint: string;
         };
     };
     gdpr: {
@@ -75,15 +84,15 @@ export declare const config: {
     bulgarian: {
         businessRegistry: {
             apiUrl: string;
-            apiKey: string | undefined;
+            apiKey: string;
         };
         sofiaTraffic: {
             apiUrl: string;
-            apiKey: string | undefined;
+            apiKey: string;
         };
         holidays: {
             apiUrl: string;
-            apiKey: string | undefined;
+            apiKey: string;
         };
         localization: {
             currency: string;
@@ -94,25 +103,25 @@ export declare const config: {
     communication: {
         email: {
             sendgrid: {
-                apiKey: string | undefined;
+                apiKey: string;
                 fromEmail: string;
                 fromName: string;
             };
         };
         sms: {
             twilio: {
-                accountSid: string | undefined;
-                authToken: string | undefined;
-                phoneNumber: string | undefined;
+                accountSid: string;
+                authToken: string;
+                phoneNumber: string;
             };
         };
         push: {
             fcm: {
-                serverKey: string | undefined;
+                serverKey: string;
             };
             apns: {
-                keyId: string | undefined;
-                teamId: string | undefined;
+                keyId: string;
+                teamId: string;
             };
         };
     };
@@ -141,8 +150,8 @@ export declare const config: {
     };
     monitoring: {
         sentry: {
-            dsn: string | undefined;
-            environment: string | undefined;
+            dsn: string;
+            environment: string;
         };
         analytics: {
             enabled: boolean;

@@ -5,7 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ChatTokenService = void 0;
 const uuid_1 = require("uuid");
-const SQLiteDatabase_1 = require("../models/SQLiteDatabase");
+const DatabaseFactory_1 = require("../models/DatabaseFactory");
 const logger_1 = __importDefault(require("../utils/logger"));
 const types_1 = require("../types");
 class ChatTokenService {
@@ -14,7 +14,7 @@ class ChatTokenService {
     }
     constructor() {
         this.expirationDays = 7;
-        this.database = new SQLiteDatabase_1.SQLiteDatabase();
+        this.database = DatabaseFactory_1.DatabaseFactory.getDatabase();
     }
     async initializeForUser(userId) {
         try {
@@ -41,7 +41,7 @@ class ChatTokenService {
     async getOrCreateServiceProviderIdentifier(userId) {
         try {
             const result = await new Promise((resolve, reject) => {
-                this.database._db.all('SELECT identifier FROM service_provider_identifiers WHERE user_id = ?', [userId], (err, rows) => {
+                this.database.db.all('SELECT identifier FROM service_provider_identifiers WHERE user_id = ?', [userId], (err, rows) => {
                     if (err)
                         reject(err);
                     else
@@ -68,7 +68,7 @@ class ChatTokenService {
             identifier = this.generateServiceProviderIdentifier();
             attempts++;
             const existing = await new Promise((resolve, reject) => {
-                this.database._db.all('SELECT id FROM service_provider_identifiers WHERE identifier = ?', [identifier], (err, rows) => {
+                this.database.db.all('SELECT id FROM service_provider_identifiers WHERE identifier = ?', [identifier], (err, rows) => {
                     if (err)
                         reject(err);
                     else
@@ -77,7 +77,7 @@ class ChatTokenService {
             });
             if (existing.length === 0) {
                 await new Promise((resolve, reject) => {
-                    this.database._db.run('INSERT INTO service_provider_identifiers (id, user_id, identifier) VALUES (?, ?, ?)', [this.generateId(), userId, identifier], (err) => {
+                    this.database.db.run('INSERT INTO service_provider_identifiers (id, user_id, identifier) VALUES (?, ?, ?)', [this.generateId(), userId, identifier], (err) => {
                         if (err)
                             reject(err);
                         else
@@ -101,7 +101,7 @@ class ChatTokenService {
     async getCurrentUnusedToken(userId, spIdentifier) {
         try {
             const result = await new Promise((resolve, reject) => {
-                this.database._db.all('SELECT token FROM chat_tokens WHERE sp_identifier = ? AND is_used = 0 AND expires_at > datetime("now") ORDER BY created_at DESC LIMIT 1', [spIdentifier], (err, rows) => {
+                this.database.db.all('SELECT token FROM chat_tokens WHERE sp_identifier = ? AND is_used = FALSE AND expires_at > CURRENT_TIMESTAMP ORDER BY created_at DESC LIMIT 1', [spIdentifier], (err, rows) => {
                     if (err)
                         reject(err);
                     else
@@ -120,7 +120,7 @@ class ChatTokenService {
         const expiresAt = new Date(Date.now() + this.expirationDays * 24 * 60 * 60 * 1000);
         try {
             await new Promise((resolve, reject) => {
-                this.database._db.run('INSERT INTO chat_tokens (id, user_id, sp_identifier, token, is_used, expires_at) VALUES (?, ?, ?, ?, 0, datetime("now", "+7 days"))', [this.generateId(), userId, spIdentifier, token], (err) => {
+                this.database.db.run('INSERT INTO chat_tokens (id, user_id, sp_identifier, token, is_used, expires_at) VALUES (?, ?, ?, ?, FALSE, CURRENT_TIMESTAMP + INTERVAL \'7 days\')', [this.generateId(), userId, spIdentifier, token], (err) => {
                     if (err)
                         reject(err);
                     else
@@ -141,44 +141,19 @@ class ChatTokenService {
         }
     }
     generateSecureToken() {
-        const chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        const crypto = require('crypto');
+        const randomBytes = crypto.randomBytes(12);
         let token = '';
-        for (let i = 0; i < 8; i++) {
-            token += chars.charAt(Math.floor(Math.random() * chars.length));
+        const chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        for (let i = 0; i < randomBytes.length; i++) {
+            token += chars[randomBytes[i] % chars.length];
         }
-        return token;
+        return token.substring(0, 12);
     }
     async validateAndUseToken(spIdentifier, token) {
         try {
-            const tableCheck = await new Promise((resolve, reject) => {
-                this.database._db.all("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('chat_tokens', 'service_provider_identifiers')", (err, rows) => {
-                    if (err)
-                        reject(err);
-                    else
-                        resolve(rows || []);
-                });
-            });
-            logger_1.default.info('Available tables', { tables: tableCheck.map(t => t.name) });
-            const tableInfo = await new Promise((resolve, reject) => {
-                this.database._db.all("PRAGMA table_info(chat_tokens)", (err, rows) => {
-                    if (err)
-                        reject(err);
-                    else
-                        resolve(rows || []);
-                });
-            });
-            logger_1.default.info('chat_tokens table structure', { columns: tableInfo.map(col => col.name) });
-            const allTokens = await new Promise((resolve, reject) => {
-                this.database._db.all("SELECT COUNT(*) as count FROM chat_tokens", (err, rows) => {
-                    if (err)
-                        reject(err);
-                    else
-                        resolve(rows || []);
-                });
-            });
-            logger_1.default.info('Total tokens in database', { count: allTokens[0]?.count || 0 });
             const result = await new Promise((resolve, reject) => {
-                this.database._db.all(`SELECT * FROM chat_tokens 
+                this.database.db.all(`SELECT * FROM chat_tokens 
            WHERE sp_identifier = ? AND token = ?`, [spIdentifier, token], (err, rows) => {
                     if (err) {
                         logger_1.default.error('SQL error in validateAndUseToken', {
@@ -209,7 +184,7 @@ class ChatTokenService {
             const conversationId = (0, uuid_1.v4)();
             const sessionId = (0, uuid_1.v4)();
             await new Promise((resolve, reject) => {
-                this.database._db.run('UPDATE chat_tokens SET is_used = 1, used_at = datetime("now"), conversation_id = ? WHERE sp_identifier = ? AND token = ?', [conversationId, spIdentifier, token], (err) => {
+                this.database.db.run('UPDATE chat_tokens SET is_used = TRUE, used_at = CURRENT_TIMESTAMP, conversation_id = ? WHERE sp_identifier = ? AND token = ?', [conversationId, spIdentifier, token], (err) => {
                     if (err)
                         reject(err);
                     else
@@ -217,7 +192,7 @@ class ChatTokenService {
                 });
             });
             await new Promise((resolve, reject) => {
-                this.database._db.run('INSERT INTO marketplace_conversations (id, provider_id, customer_name, customer_email, customer_phone, status, created_at, last_message_at) VALUES (?, ?, ?, ?, ?, ?, datetime("now"), datetime("now"))', [conversationId, tokenData.user_id, 'Chat Customer', '', '', 'active'], (err) => {
+                this.database.db.run('INSERT INTO marketplace_conversations (id, provider_id, customer_name, customer_email, customer_phone, status, created_at, last_message_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)', [conversationId, tokenData.user_id, 'Chat Customer', '', '', 'active'], (err) => {
                     if (err)
                         reject(err);
                     else
@@ -225,7 +200,7 @@ class ChatTokenService {
                 });
             });
             await new Promise((resolve, reject) => {
-                this.database._db.run('INSERT INTO chat_sessions (session_id, conversation_id, user_id, sp_identifier) VALUES (?, ?, ?, ?)', [sessionId, conversationId, tokenData.user_id, spIdentifier], (err) => {
+                this.database.db.run('INSERT INTO chat_sessions (session_id, conversation_id, user_id, sp_identifier) VALUES (?, ?, ?, ?)', [sessionId, conversationId, tokenData.user_id, spIdentifier], (err) => {
                     if (err)
                         reject(err);
                     else
@@ -255,7 +230,7 @@ class ChatTokenService {
     async validateSession(sessionId) {
         try {
             const result = await new Promise((resolve, reject) => {
-                this.database._db.all('SELECT * FROM chat_sessions WHERE session_id = ?', [sessionId], (err, rows) => {
+                this.database.db.all('SELECT * FROM chat_sessions WHERE session_id = ?', [sessionId], (err, rows) => {
                     if (err) {
                         logger_1.default.error('SQL error in validateSession', { error: err, sessionId });
                         reject(err);
@@ -270,7 +245,7 @@ class ChatTokenService {
             }
             const sessionData = result[0];
             await new Promise((resolve, reject) => {
-                this.database._db.run('UPDATE chat_sessions SET last_accessed_at = datetime("now") WHERE session_id = ?', [sessionId], (err) => {
+                this.database.db.run('UPDATE chat_sessions SET last_accessed_at = CURRENT_TIMESTAMP WHERE session_id = ?', [sessionId], (err) => {
                     if (err)
                         reject(err);
                     else
@@ -317,7 +292,7 @@ class ChatTokenService {
                 throw new types_1.ServiceTextProError('Service provider not initialized', 'SP_NOT_INITIALIZED', 400);
             }
             await new Promise((resolve, reject) => {
-                this.database._db.run('UPDATE chat_tokens SET is_used = 1, used_at = datetime("now") WHERE user_id = ? AND sp_identifier = ? AND is_used = 0', [userId, spIdentifier], (err) => {
+                this.database.db.run('UPDATE chat_tokens SET is_used = TRUE, used_at = CURRENT_TIMESTAMP WHERE user_id = ? AND sp_identifier = ? AND is_used = FALSE', [userId, spIdentifier], (err) => {
                     if (err)
                         reject(err);
                     else
@@ -341,13 +316,13 @@ class ChatTokenService {
     async cleanupExpiredTokens() {
         try {
             const result = await new Promise((resolve, reject) => {
-                this.database._db.run(`DELETE FROM chat_tokens 
-           WHERE expires_at < datetime("now") OR 
-                 (is_used = 1 AND used_at < datetime("now", "-1 day"))`, (err) => {
+                this.database.db.run(`DELETE FROM chat_tokens 
+           WHERE expires_at < CURRENT_TIMESTAMP OR 
+                 (is_used = TRUE AND used_at < CURRENT_TIMESTAMP - INTERVAL '1 day')`, (err) => {
                     if (err)
                         reject(err);
                     else
-                        resolve({ changes: this.database._db.changes || 0 });
+                        resolve({ changes: this.database.db.changes || 0 });
                 });
             });
             const deletedCount = result.changes || 0;
@@ -364,11 +339,11 @@ class ChatTokenService {
     async getTokenStats(userId) {
         try {
             const stats = await new Promise((resolve, reject) => {
-                this.database._db.all(`SELECT 
+                this.database.db.all(`SELECT 
              COUNT(*) as total_tokens,
-             COUNT(CASE WHEN is_used = 1 THEN 1 END) as used_tokens,
-             COUNT(CASE WHEN is_used = 0 AND expires_at > datetime("now") THEN 1 END) as active_tokens,
-             COUNT(CASE WHEN expires_at < datetime("now") THEN 1 END) as expired_tokens
+             COUNT(CASE WHEN is_used = TRUE THEN 1 END) as used_tokens,
+             COUNT(CASE WHEN is_used = FALSE AND expires_at > CURRENT_TIMESTAMP THEN 1 END) as active_tokens,
+             COUNT(CASE WHEN expires_at < CURRENT_TIMESTAMP THEN 1 END) as expired_tokens
            FROM chat_tokens ct
            JOIN service_provider_identifiers spi ON ct.sp_identifier = spi.identifier
            WHERE spi.user_id = ?`, [userId], (err, rows) => {

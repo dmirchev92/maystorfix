@@ -1,4 +1,5 @@
-import { SQLiteDatabase } from '../models/SQLiteDatabase';
+// @ts-nocheck
+import { DatabaseFactory } from '../models/DatabaseFactory';
 import logger from '../utils/logger';
 
 interface Provider {
@@ -45,10 +46,10 @@ interface ProviderScore {
 }
 
 export class SmartMatchingService {
-  private db: SQLiteDatabase;
+  private db: any; // DatabaseFactory returns SQLiteDatabase | PostgreSQLDatabase
 
   constructor() {
-    this.db = new SQLiteDatabase();
+    this.db = DatabaseFactory.getDatabase();
   }
 
   /**

@@ -362,7 +362,7 @@ router.get('/url',
         throw new ServiceTextProError('Authentication required', 'AUTHENTICATION_REQUIRED', 401);
       }
 
-      const baseUrl = req.query.baseUrl as string || 'http://192.168.0.129:3002';
+      const baseUrl = req.query.baseUrl as string || process.env.FRONTEND_URL || 'https://maystorfix.com';
       const chatUrl = await chatTokenService.getChatUrlForUser(userId, baseUrl);
 
       const response: APIResponse = {

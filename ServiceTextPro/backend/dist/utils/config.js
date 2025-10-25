@@ -36,31 +36,35 @@ exports.config = {
     },
     security: {
         jwt: {
-            secret: process.env.JWT_SECRET || 'dev-jwt-secret-change-in-production-2024',
-            refreshSecret: process.env.JWT_REFRESH_SECRET || 'dev-refresh-secret-change-in-production-2024',
-            expiresIn: process.env.JWT_EXPIRES_IN || '2h',
+            secret: process.env.JWT_SECRET || 'your-super-secret-jwt-key-change-in-production',
+            refreshSecret: process.env.JWT_REFRESH_SECRET || 'your-super-secret-refresh-key-change-in-production',
+            expiresIn: process.env.JWT_EXPIRES_IN || '24h',
             refreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d'
         },
         bcrypt: {
-            rounds: parseInt(process.env.BCRYPT_ROUNDS || '12', 10)
+            rounds: parseInt(process.env.BCRYPT_ROUNDS || '12')
         },
         rateLimit: {
-            windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '60000', 10),
-            maxRequests: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || '1000', 10)
+            windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '900000'),
+            maxRequests: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || '100')
         },
         cors: {
-            enabled: true,
-            origin: process.env.CORS_ORIGIN?.split(',') || [
-                'http://localhost:3000',
-                'http://localhost:3002',
-                'http://192.168.0.129:3000',
-                'http://192.168.0.129:3002'
-            ],
-            credentials: true
+            enabled: process.env.CORS_ENABLED !== 'false',
+            origin: (process.env.CORS_ORIGIN || 'http://localhost:3000,http://192.168.0.129:3002').split(','),
+            credentials: process.env.CORS_CREDENTIALS !== 'false'
         },
         https: {
-            force: process.env.FORCE_HTTPS === 'true',
-            hstsMaxAge: parseInt(process.env.HSTS_MAX_AGE || '31536000', 10)
+            enabled: process.env.HTTPS_ENABLED === 'true',
+            keyPath: process.env.HTTPS_KEY_PATH || '',
+            certPath: process.env.HTTPS_CERT_PATH || '',
+            hstsMaxAge: parseInt(process.env.HTTPS_HSTS_MAX_AGE || '31536000')
+        },
+        sms: {
+            dailyLimit: parseInt(process.env.SMS_DAILY_LIMIT || '50'),
+            rateLimitWindow: parseInt(process.env.SMS_RATE_LIMIT_WINDOW || '900000'),
+            rateLimitMax: parseInt(process.env.SMS_RATE_LIMIT_MAX || '10'),
+            enableMonitoring: process.env.SMS_ENABLE_MONITORING !== 'false',
+            suspiciousThreshold: parseInt(process.env.SMS_SUSPICIOUS_THRESHOLD || '20')
         }
     },
     database: {

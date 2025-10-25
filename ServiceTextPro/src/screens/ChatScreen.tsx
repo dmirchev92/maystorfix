@@ -51,37 +51,59 @@ function ChatScreen() {
 
       // Get current user
       const userResponse = await ApiService.getInstance().getCurrentUser();
+      console.log('📱 ChatScreen - User response:', userResponse);
+      
       const userData: any = userResponse.data?.user || userResponse.data;
+      console.log('📱 ChatScreen - User data:', userData);
 
-      // Load conversations from API
-      const response = await fetch(
-        `http://192.168.0.129:3000/api/v1/chat/user/${userData.id}/conversations`,
-        {
-          headers: {
-            'Authorization': `Bearer ${token}`,
-          },
-        }
-      );
+      if (!userData || !userData.id) {
+        console.error('❌ No user ID found');
+        setIsLoading(false);
+        return;
+      }
 
-      if (response.ok) {
-        const data = await response.json();
-        console.log('📱 ChatScreen - API response:', data);
+      // Load conversations from API using ApiService
+      console.log('📱 ChatScreen - Loading conversations for user:', userData.id);
+      const response = await ApiService.getInstance().getConversations(userData.id);
+      
+      console.log('📱 ChatScreen - Full API response:', JSON.stringify(response, null, 2));
+      
+      if (response.success && response.data) {
+        // Try different possible response structures
+        let conversationsList = [];
         
-        // Conversations are in data.data.conversations
-        const conversationsList = data.data?.conversations || [];
-        console.log(`✅ Loaded ${conversationsList.length} conversations`);
+        if (Array.isArray(response.data)) {
+          // Data is directly an array
+          conversationsList = response.data;
+        } else if (response.data.conversations) {
+          // Data has conversations property
+          conversationsList = response.data.conversations;
+        } else if (response.data.data) {
+          // Data is nested in data.data
+          conversationsList = response.data.data.conversations || response.data.data;
+        }
+        
+        console.log(`✅ Loaded ${conversationsList.length} conversations (before dedup)`);
+        
+        // Deduplicate conversations by ID
+        const uniqueConversations = conversationsList.filter((conv: any, index: number, self: any[]) =>
+          index === self.findIndex((c: any) => c.id === conv.id)
+        );
+        
+        console.log(`✅ After deduplication: ${uniqueConversations.length} conversations`);
         
         // Debug: Log first conversation to see structure
-        if (conversationsList.length > 0) {
-          console.log('📱 ChatScreen - First conversation:', conversationsList[0]);
+        if (uniqueConversations.length > 0) {
+          console.log('📱 ChatScreen - First conversation:', JSON.stringify(uniqueConversations[0], null, 2));
         }
         
-        setConversations(conversationsList);
+        setConversations(uniqueConversations);
 
-        // Save to AsyncStorage
-        await AsyncStorage.setItem('conversations', JSON.stringify(conversationsList));
+        // Save to AsyncStorage (deduplicated)
+        await AsyncStorage.setItem('conversations', JSON.stringify(uniqueConversations));
       } else {
-        console.error('❌ Failed to load conversations:', response.status);
+        console.error('❌ Failed to load conversations:', response.error);
+        console.error('❌ Full response:', JSON.stringify(response, null, 2));
       }
     } catch (error) {
       console.error('❌ Error loading conversations:', error);

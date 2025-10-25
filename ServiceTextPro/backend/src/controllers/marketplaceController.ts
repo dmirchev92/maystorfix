@@ -1,11 +1,11 @@
 import { Request, Response } from 'express';
-import { SQLiteDatabase } from '../models/SQLiteDatabase';
+import { DatabaseFactory } from '../models/DatabaseFactory';
 import logger from '../utils/logger';
 import config from '../utils/config';
 import { SMSSecurityService } from '../services/SMSSecurityService';
 import { SMSActivityService } from '../services/SMSActivityService';
 
-const db = new SQLiteDatabase();
+const db = DatabaseFactory.getDatabase();
 
 /**
  * Get provider information by user ID
@@ -226,7 +226,7 @@ export const searchProviders = async (req: Request, res: Response): Promise<void
         spp.profile_image_url, spp.rating, spp.total_reviews, spp.is_active
       FROM users u
       LEFT JOIN service_provider_profiles spp ON u.id = spp.user_id
-      WHERE u.role = 'tradesperson' AND (spp.is_active = 1 OR spp.is_active IS NULL)
+      WHERE u.role = 'tradesperson' AND (spp.is_active = TRUE OR spp.is_active IS NULL)
     `;
 
     const params: any[] = [];
@@ -400,13 +400,13 @@ export const updateUserProfile = async (req: Request, res: Response): Promise<vo
         }
 
         if (updates.length > 0) {
-          updates.push('updated_at = datetime("now")');
+          updates.push('updated_at = CURRENT_TIMESTAMP');
           params.push(userId);
 
           db.db.run(
             `UPDATE users SET ${updates.join(', ')} WHERE id = ?`,
             params,
-            (err) => {
+            (err: any) => {
               if (err) reject(err);
               else resolve();
             }
@@ -434,7 +434,7 @@ export const updateUserProfile = async (req: Request, res: Response): Promise<vo
       db.db.get(
         'SELECT id, email, first_name, last_name, phone_number, role FROM users WHERE id = ?',
         [userId],
-        (err, row) => {
+        (err: any, row: any) => {
           if (err) reject(err);
           else resolve(row);
         }
@@ -496,13 +496,13 @@ export const createOrUpdateProfile = async (req: Request, res: Response): Promis
         }
 
         if (updates.length > 0) {
-          updates.push('updated_at = datetime("now")');
+          updates.push('updated_at = CURRENT_TIMESTAMP');
           params.push(userId);
 
           db.db.run(
             `UPDATE users SET ${updates.join(', ')} WHERE id = ?`,
             params,
-            (err) => {
+            (err: any) => {
               if (err) {
                 logger.error('❌ Error updating users table:', err);
                 reject(err);
@@ -735,7 +735,7 @@ export const sendMessage = async (req: Request, res: Response): Promise<void> =>
       db.db.run(
         `INSERT INTO marketplace_chat_messages (
           id, conversation_id, sender_type, sender_name, message, message_type, sent_at
-        ) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`,
+        ) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
         [id, conversationId, senderType, senderName, message, messageType],
         function(err: any) {
           if (err) {
@@ -751,7 +751,7 @@ export const sendMessage = async (req: Request, res: Response): Promise<void> =>
     await new Promise<void>((resolve, reject) => {
       db.db.run(
         `UPDATE marketplace_conversations 
-         SET last_message_at = datetime('now') 
+         SET last_message_at = CURRENT_TIMESTAMP 
          WHERE id = ?`,
         [conversationId],
         (err: any) => {
@@ -854,7 +854,7 @@ export const updateConversation = async (req: Request, res: Response): Promise<v
       
       db.db.run(
         `UPDATE marketplace_conversations 
-         SET ${updates.join(', ')}, last_message_at = datetime('now')
+         SET ${updates.join(', ')}, last_message_at = CURRENT_TIMESTAMP
          WHERE id = ?`,
         values,
         function(err: any) {

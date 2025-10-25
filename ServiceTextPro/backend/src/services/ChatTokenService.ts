@@ -3,7 +3,7 @@
 
 import { v4 as uuidv4 } from 'uuid';
 import crypto from 'crypto';
-import { SQLiteDatabase } from '../models/SQLiteDatabase';
+import { DatabaseFactory } from '../models/DatabaseFactory';
 import logger from '../utils/logger';
 import { ServiceTextProError } from '../types';
 
@@ -27,7 +27,7 @@ export interface ServiceProviderIdentifier {
 }
 
 export class ChatTokenService {
-  private readonly database: SQLiteDatabase;
+  private readonly database: any; // DatabaseFactory returns SQLiteDatabase | PostgreSQLDatabase
   private readonly expirationDays: number = 7;
 
   /**
@@ -38,7 +38,7 @@ export class ChatTokenService {
   }
 
   constructor() {
-    this.database = new SQLiteDatabase();
+    this.database = DatabaseFactory.getDatabase();
   }
 
   /**
@@ -78,7 +78,7 @@ export class ChatTokenService {
   private async getOrCreateServiceProviderIdentifier(userId: string): Promise<string> {
     try {
       const result = await new Promise<any[]>((resolve, reject) => {
-        (this.database as any)._db.all(
+        (this.database as any).db.all(
           'SELECT identifier FROM service_provider_identifiers WHERE user_id = ?',
           [userId],
           (err: any, rows: any[]) => {
@@ -112,7 +112,7 @@ export class ChatTokenService {
 
       // Check if identifier already exists
       const existing = await new Promise<any[]>((resolve, reject) => {
-        (this.database as any)._db.all(
+        (this.database as any).db.all(
           'SELECT id FROM service_provider_identifiers WHERE identifier = ?',
           [identifier],
           (err: any, rows: any[]) => {
@@ -125,7 +125,7 @@ export class ChatTokenService {
       if (existing.length === 0) {
         // Identifier is unique, save it
         await new Promise<void>((resolve, reject) => {
-          (this.database as any)._db.run(
+          (this.database as any).db.run(
             'INSERT INTO service_provider_identifiers (id, user_id, identifier) VALUES (?, ?, ?)',
             [this.generateId(), userId, identifier],
             (err: any) => {
@@ -163,8 +163,8 @@ export class ChatTokenService {
   async getCurrentUnusedToken(userId: string, spIdentifier: string): Promise<string | null> {
     try {
       const result = await new Promise<any[]>((resolve, reject) => {
-        (this.database as any)._db.all(
-          'SELECT token FROM chat_tokens WHERE sp_identifier = ? AND is_used = 0 AND expires_at > datetime("now") ORDER BY created_at DESC LIMIT 1',
+        (this.database as any).db.all(
+          'SELECT token FROM chat_tokens WHERE sp_identifier = ? AND is_used = FALSE AND expires_at > CURRENT_TIMESTAMP ORDER BY created_at DESC LIMIT 1',
           [spIdentifier],
           (err: any, rows: any[]) => {
             if (err) reject(err);
@@ -188,8 +188,8 @@ export class ChatTokenService {
 
     try {
       await new Promise<void>((resolve, reject) => {
-        (this.database as any)._db.run(
-          'INSERT INTO chat_tokens (id, user_id, sp_identifier, token, is_used, expires_at) VALUES (?, ?, ?, ?, 0, datetime("now", "+7 days"))',
+        (this.database as any).db.run(
+          'INSERT INTO chat_tokens (id, user_id, sp_identifier, token, is_used, expires_at) VALUES (?, ?, ?, ?, FALSE, CURRENT_TIMESTAMP + INTERVAL \'7 days\')',
           [this.generateId(), userId, spIdentifier, token],
           (err: any) => {
             if (err) reject(err);
@@ -245,48 +245,12 @@ export class ChatTokenService {
     error?: string;
   }> {
     try {
-      // First check if tables exist
-      const tableCheck = await new Promise<any[]>((resolve, reject) => {
-        (this.database as any)._db.all(
-          "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('chat_tokens', 'service_provider_identifiers')",
-          (err: any, rows: any[]) => {
-            if (err) reject(err);
-            else resolve(rows || []);
-          }
-        );
-      });
-
-      logger.info('Available tables', { tables: tableCheck.map(t => t.name) });
-
-      // Check table structure first
-      const tableInfo = await new Promise<any[]>((resolve, reject) => {
-        (this.database as any)._db.all(
-          "PRAGMA table_info(chat_tokens)",
-          (err: any, rows: any[]) => {
-            if (err) reject(err);
-            else resolve(rows || []);
-          }
-        );
-      });
-
-      logger.info('chat_tokens table structure', { columns: tableInfo.map(col => col.name) });
-
-      // Try a simple query first
-      const allTokens = await new Promise<any[]>((resolve, reject) => {
-        (this.database as any)._db.all(
-          "SELECT COUNT(*) as count FROM chat_tokens",
-          (err: any, rows: any[]) => {
-            if (err) reject(err);
-            else resolve(rows || []);
-          }
-        );
-      });
-
-      logger.info('Total tokens in database', { count: allTokens[0]?.count || 0 });
+      // Skip SQLite-specific checks for PostgreSQL
+      // Just proceed with the actual query
 
       // Find the token with simpler query
       const result = await new Promise<any[]>((resolve, reject) => {
-        (this.database as any)._db.all(
+        (this.database as any).db.all(
           `SELECT * FROM chat_tokens 
            WHERE sp_identifier = ? AND token = ?`,
           [spIdentifier, token],
@@ -329,8 +293,8 @@ export class ChatTokenService {
       const sessionId = uuidv4();
       
       await new Promise<void>((resolve, reject) => {
-        (this.database as any)._db.run(
-          'UPDATE chat_tokens SET is_used = 1, used_at = datetime("now"), conversation_id = ? WHERE sp_identifier = ? AND token = ?',
+        (this.database as any).db.run(
+          'UPDATE chat_tokens SET is_used = TRUE, used_at = CURRENT_TIMESTAMP, conversation_id = ? WHERE sp_identifier = ? AND token = ?',
           [conversationId, spIdentifier, token],
           (err: any) => {
             if (err) reject(err);
@@ -341,8 +305,8 @@ export class ChatTokenService {
 
       // Create marketplace conversation record
       await new Promise<void>((resolve, reject) => {
-        (this.database as any)._db.run(
-          'INSERT INTO marketplace_conversations (id, provider_id, customer_name, customer_email, customer_phone, status, created_at, last_message_at) VALUES (?, ?, ?, ?, ?, ?, datetime("now"), datetime("now"))',
+        (this.database as any).db.run(
+          'INSERT INTO marketplace_conversations (id, provider_id, customer_name, customer_email, customer_phone, status, created_at, last_message_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)',
           [conversationId, tokenData.user_id, 'Chat Customer', '', '', 'active'],
           (err: any) => {
             if (err) reject(err);
@@ -353,7 +317,7 @@ export class ChatTokenService {
 
       // Create permanent chat session
       await new Promise<void>((resolve, reject) => {
-        (this.database as any)._db.run(
+        (this.database as any).db.run(
           'INSERT INTO chat_sessions (session_id, conversation_id, user_id, sp_identifier) VALUES (?, ?, ?, ?)',
           [sessionId, conversationId, tokenData.user_id, spIdentifier],
           (err: any) => {
@@ -399,7 +363,7 @@ export class ChatTokenService {
   }> {
     try {
       const result = await new Promise<any[]>((resolve, reject) => {
-        (this.database as any)._db.all(
+        (this.database as any).db.all(
           'SELECT * FROM chat_sessions WHERE session_id = ?',
           [sessionId],
           (err: any, rows: any[]) => {
@@ -421,8 +385,8 @@ export class ChatTokenService {
 
       // Update last accessed time
       await new Promise<void>((resolve, reject) => {
-        (this.database as any)._db.run(
-          'UPDATE chat_sessions SET last_accessed_at = datetime("now") WHERE session_id = ?',
+        (this.database as any).db.run(
+          'UPDATE chat_sessions SET last_accessed_at = CURRENT_TIMESTAMP WHERE session_id = ?',
           [sessionId],
           (err: any) => {
             if (err) reject(err);
@@ -454,9 +418,10 @@ export class ChatTokenService {
   /**
    * Get chat URL for service provider
    */
-  async getChatUrlForUser(userId: string, baseUrl: string = 'http://192.168.0.129:3002'): Promise<string> {
+  async getChatUrlForUser(userId: string, baseUrl?: string): Promise<string> {
     const { spIdentifier, currentToken } = await this.initializeForUser(userId);
-    return `${baseUrl}/u/${spIdentifier}/c/${currentToken}`;
+    const url = baseUrl || process.env.FRONTEND_URL || 'https://maystorfix.com';
+    return `${url}/u/${spIdentifier}/c/${currentToken}`;
   }
 
   /**
@@ -488,8 +453,8 @@ export class ChatTokenService {
 
       // Mark any existing unused tokens as expired/used
       await new Promise<void>((resolve, reject) => {
-        (this.database as any)._db.run(
-          'UPDATE chat_tokens SET is_used = 1, used_at = datetime("now") WHERE user_id = ? AND sp_identifier = ? AND is_used = 0',
+        (this.database as any).db.run(
+          'UPDATE chat_tokens SET is_used = TRUE, used_at = CURRENT_TIMESTAMP WHERE user_id = ? AND sp_identifier = ? AND is_used = FALSE',
           [userId, spIdentifier],
           (err: any) => {
             if (err) reject(err);
@@ -521,13 +486,13 @@ export class ChatTokenService {
   async cleanupExpiredTokens(): Promise<number> {
     try {
       const result = await new Promise<{changes: number}>((resolve, reject) => {
-        (this.database as any)._db.run(
+        (this.database as any).db.run(
           `DELETE FROM chat_tokens 
-           WHERE expires_at < datetime("now") OR 
-                 (is_used = 1 AND used_at < datetime("now", "-1 day"))`,
+           WHERE expires_at < CURRENT_TIMESTAMP OR 
+                 (is_used = TRUE AND used_at < CURRENT_TIMESTAMP - INTERVAL '1 day')`,
           (err: any) => {
             if (err) reject(err);
-            else resolve({changes: (this.database as any)._db.changes || 0});
+            else resolve({changes: (this.database as any).db.changes || 0});
           }
         );
       });
@@ -555,12 +520,12 @@ export class ChatTokenService {
   }> {
     try {
       const stats = await new Promise<any[]>((resolve, reject) => {
-        (this.database as any)._db.all(
+        (this.database as any).db.all(
           `SELECT 
              COUNT(*) as total_tokens,
-             COUNT(CASE WHEN is_used = 1 THEN 1 END) as used_tokens,
-             COUNT(CASE WHEN is_used = 0 AND expires_at > datetime("now") THEN 1 END) as active_tokens,
-             COUNT(CASE WHEN expires_at < datetime("now") THEN 1 END) as expired_tokens
+             COUNT(CASE WHEN is_used = TRUE THEN 1 END) as used_tokens,
+             COUNT(CASE WHEN is_used = FALSE AND expires_at > CURRENT_TIMESTAMP THEN 1 END) as active_tokens,
+             COUNT(CASE WHEN expires_at < CURRENT_TIMESTAMP THEN 1 END) as expired_tokens
            FROM chat_tokens ct
            JOIN service_provider_identifiers spi ON ct.sp_identifier = spi.identifier
            WHERE spi.user_id = ?`,

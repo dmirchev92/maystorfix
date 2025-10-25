@@ -229,6 +229,8 @@ class SQLiteDatabase {
         case_data TEXT NOT NULL, -- JSON with customer responses
         status TEXT DEFAULT 'template_sent' CHECK (status IN ('template_sent', 'filled_by_customer', 'pending_provider', 'accepted', 'declined', 'in_queue', 'assigned', 'in_progress', 'completed', 'cancelled')),
         priority TEXT DEFAULT 'normal' CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
+        city TEXT,
+        neighborhood TEXT,
         estimated_cost DECIMAL(10,2),
         estimated_duration INTEGER, -- in minutes
         scheduled_date DATETIME,
@@ -277,12 +279,9 @@ class SQLiteDatabase {
           FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
 
-      -- Drop old chat_tokens table if it exists with wrong structure
-      DROP TABLE IF EXISTS chat_tokens;
-      
       -- Chat Tokens Table
       -- Stores dynamic tokens for chat sessions with automatic lifecycle management
-      CREATE TABLE chat_tokens (
+      CREATE TABLE IF NOT EXISTS chat_tokens (
           id TEXT PRIMARY KEY,
           token TEXT UNIQUE NOT NULL,
           user_id TEXT NOT NULL,
@@ -370,7 +369,8 @@ class SQLiteDatabase {
           preferred_date TEXT,
           preferred_time TEXT DEFAULT 'morning',
           priority TEXT DEFAULT 'normal' CHECK (priority IN ('low', 'normal', 'urgent')),
-          address TEXT NOT NULL,
+          city TEXT,
+          neighborhood TEXT,
           phone TEXT NOT NULL,
           additional_details TEXT,
           provider_id TEXT,
@@ -392,6 +392,23 @@ class SQLiteDatabase {
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
           FOREIGN KEY (case_id) REFERENCES marketplace_service_cases(id) ON DELETE CASCADE
       );
+
+      -- SMS Settings Table (synchronized between mobile app and web app)
+      CREATE TABLE IF NOT EXISTS sms_settings (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL UNIQUE,
+          is_enabled INTEGER DEFAULT 0,
+          message_template TEXT DEFAULT 'Zaet sum, shte vurna obajdane sled nqkolko minuti.\n\nZapochnete chat tuk:\n[chat_link]\n\n',
+          last_sent_time INTEGER,
+          sent_count INTEGER DEFAULT 0,
+          sent_call_ids TEXT DEFAULT '[]',
+          filter_known_contacts INTEGER DEFAULT 1,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_sms_settings_user_id ON sms_settings(user_id);
 
     `;
         this._db.exec(createTables, (err) => {
@@ -941,21 +958,85 @@ class SQLiteDatabase {
         });
     }
     continueConversationCreation(data, userId, resolve, reject) {
-        this._db.get(`SELECT id FROM marketplace_conversations 
-       WHERE provider_id = ? AND customer_email = ?`, [data.providerId, data.customerEmail], (err, row) => {
+        console.log('🔍 continueConversationCreation - Received data:', JSON.stringify(data, null, 2));
+        console.log('🔍 customerId value:', data.customerId, 'type:', typeof data.customerId);
+        const query = data.customerId
+            ? `SELECT id FROM marketplace_conversations 
+         WHERE provider_id = ? AND (
+           customer_id = ? OR 
+           (customer_id IS NULL AND customer_email = ?) OR
+           (customer_id IS NULL AND (customer_email = '' OR customer_email IS NULL))
+         )
+         ORDER BY 
+           CASE WHEN customer_id = ? THEN 1 
+                WHEN customer_id IS NULL AND customer_email = ? THEN 2
+                WHEN customer_id IS NULL THEN 3 
+                ELSE 4 
+           END,
+           created_at DESC 
+         LIMIT 1`
+            : `SELECT id FROM marketplace_conversations 
+         WHERE provider_id = ? AND customer_email = ?`;
+        const params = data.customerId
+            ? [data.providerId, data.customerId, data.customerEmail, data.customerId, data.customerEmail]
+            : [data.providerId, data.customerEmail];
+        console.log('🔍 Executing query:', query);
+        console.log('🔍 Query params:', params);
+        this._db.get(query, params, (err, row) => {
             if (err) {
                 reject(err);
                 return;
             }
             if (row) {
                 console.log('✅ Found existing conversation:', row.id);
-                resolve(row.id);
+                if (data.customerId) {
+                    this._db.get(`SELECT customer_id, customer_name FROM marketplace_conversations WHERE id = ?`, [row.id], (checkErr, convRow) => {
+                        if (checkErr) {
+                            console.error('Error checking conversation:', checkErr);
+                            resolve(row.id);
+                            return;
+                        }
+                        if (!convRow.customer_id || convRow.customer_name === 'Chat Customer') {
+                            console.log('🔄 Updating conversation with authenticated user info...');
+                            this._db.run(`UPDATE marketplace_conversations 
+                     SET customer_id = ?, customer_name = ?, customer_email = ?, customer_phone = ?
+                     WHERE id = ?`, [data.customerId, data.customerName, data.customerEmail, data.customerPhone, row.id], (updateErr) => {
+                                if (updateErr) {
+                                    console.error('Error updating conversation:', updateErr);
+                                    resolve(row.id);
+                                }
+                                else {
+                                    console.log('✅ Updated conversation with user:', data.customerId, data.customerName);
+                                    const welcomeMessage = 'Здравейте! Извинявам се, че пропуснах обаждането Ви. Ще Ви се обадя възможно най-скоро.\n\nАко не Ви е трудно, моля опишете проблема тук и ще Ви отговоря при първа възможност. Благодаря за разбирането! 🙏';
+                                    const messageId = `msg_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+                                    this._db.run(`INSERT INTO marketplace_chat_messages (
+                            id, conversation_id, sender_type, sender_name, message, message_type, sent_at
+                          ) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`, [messageId, row.id, 'provider', 'Специалист', welcomeMessage, 'text'], (msgErr) => {
+                                        if (msgErr) {
+                                            console.error('❌ Failed to send welcome message:', msgErr);
+                                        }
+                                        else {
+                                            console.log('✅ Sent welcome message to conversation:', row.id);
+                                        }
+                                        resolve(row.id);
+                                    });
+                                }
+                            });
+                        }
+                        else {
+                            resolve(row.id);
+                        }
+                    });
+                }
+                else {
+                    resolve(row.id);
+                }
             }
             else {
                 const conversationId = this.generateId();
                 this._db.run(`INSERT INTO marketplace_conversations (
-              id, provider_id, customer_name, customer_email, customer_phone
-            ) VALUES (?, ?, ?, ?, ?)`, [conversationId, data.providerId, data.customerName, data.customerEmail, data.customerPhone], (err) => {
+              id, provider_id, customer_id, customer_name, customer_email, customer_phone
+            ) VALUES (?, ?, ?, ?, ?, ?)`, [conversationId, data.providerId, data.customerId || null, data.customerName, data.customerEmail, data.customerPhone], (err) => {
                     if (err) {
                         reject(err);
                     }
@@ -963,6 +1044,7 @@ class SQLiteDatabase {
                         console.log('✅ Created new marketplace conversation:');
                         console.log('  - Conversation ID:', conversationId);
                         console.log('  - Provider User ID:', data.providerId);
+                        console.log('  - Customer ID:', data.customerId || 'null (unauthenticated)');
                         console.log('  - Customer Name:', data.customerName);
                         console.log('  - Customer Email:', data.customerEmail);
                         this.autoSendServiceRequestButton(conversationId, data.providerId, data.customerName)
@@ -1075,11 +1157,13 @@ class SQLiteDatabase {
     async getProviderConversations(providerId) {
         return new Promise((resolve, reject) => {
             this._db.all(`SELECT c.*, 
+                COALESCE(cu.first_name || ' ' || cu.last_name, c.customer_name) as customer_name,
                 COUNT(m.id) as message_count,
                 COUNT(CASE WHEN m.sender_type = 'customer' AND m.is_read = 0 THEN 1 END) as unread_count,
                 (SELECT message FROM marketplace_chat_messages WHERE conversation_id = c.id ORDER BY sent_at DESC LIMIT 1) as last_message
          FROM marketplace_conversations c
          LEFT JOIN marketplace_chat_messages m ON c.id = m.conversation_id
+         LEFT JOIN users cu ON c.customer_id = cu.id
          WHERE c.provider_id = ?
          GROUP BY c.id
          ORDER BY c.last_message_at DESC`, [providerId], (err, rows) => {
@@ -1098,17 +1182,24 @@ class SQLiteDatabase {
           'marketplace' as conversation_type,
           mc.id,
           mc.customer_phone,
-          mc.customer_name,
+          COALESCE(cu.first_name || ' ' || cu.last_name, mc.customer_name) as customer_name,
           mc.customer_email,
+          mc.provider_id,
+          mc.customer_id,
           mc.status,
           mc.created_at,
           mc.last_message_at,
           COUNT(mm.id) as message_count,
           COUNT(CASE WHEN mm.sender_type = 'customer' AND mm.is_read = 0 THEN 1 END) as unread_count,
-          (SELECT message FROM marketplace_chat_messages WHERE conversation_id = mc.id ORDER BY sent_at DESC LIMIT 1) as last_message_content
+          (SELECT message FROM marketplace_chat_messages WHERE conversation_id = mc.id ORDER BY sent_at DESC LIMIT 1) as last_message_content,
+          COALESCE(u.first_name || ' ' || u.last_name, p.business_name) as serviceProviderName,
+          p.service_category as serviceCategory
         FROM marketplace_conversations mc
         LEFT JOIN marketplace_chat_messages mm ON mc.id = mm.conversation_id
-        WHERE mc.provider_id = ?
+        LEFT JOIN service_provider_profiles p ON mc.provider_id = p.user_id
+        LEFT JOIN users u ON mc.provider_id = u.id
+        LEFT JOIN users cu ON mc.customer_id = cu.id
+        WHERE mc.provider_id = ? OR mc.customer_id = ?
         GROUP BY mc.id
         
         ORDER BY last_message_at DESC
@@ -1121,7 +1212,7 @@ class SQLiteDatabase {
                     else {
                         console.log('📱 Found conversations for user', userId + ':', rows?.length || 0);
                         rows?.forEach((row) => {
-                            console.log('  -', row.conversation_type, 'conversation:', row.id, 'customer:', row.customer_name || row.customer_phone, 'messages:', row.message_count);
+                            console.log('  -', row.conversation_type, 'conversation:', row.id, 'provider:', row.provider_id, 'customer:', row.customer_id, 'customer_name:', row.customer_name || row.customer_phone, 'messages:', row.message_count);
                         });
                         resolve(rows || []);
                     }
@@ -1330,6 +1421,106 @@ class SQLiteDatabase {
             this._db.run(`UPDATE marketplace_chat_messages 
          SET is_read = 1 
          WHERE conversation_id = ? AND sender_type = ? AND is_read = 0`, [conversationId, otherSenderType], (err) => {
+                if (err)
+                    reject(err);
+                else
+                    resolve();
+            });
+        });
+    }
+    async getSMSSettings(userId) {
+        return new Promise((resolve, reject) => {
+            this._db.get(`SELECT * FROM sms_settings WHERE user_id = ?`, [userId], (err, row) => {
+                if (err) {
+                    reject(err);
+                    return;
+                }
+                if (row) {
+                    resolve({
+                        id: row.id,
+                        userId: row.user_id,
+                        isEnabled: Boolean(row.is_enabled),
+                        message: row.message_template,
+                        lastSentTime: row.last_sent_time,
+                        sentCount: row.sent_count,
+                        sentCallIds: JSON.parse(row.sent_call_ids || '[]'),
+                        filterKnownContacts: Boolean(row.filter_known_contacts),
+                        createdAt: row.created_at,
+                        updatedAt: row.updated_at
+                    });
+                }
+                else {
+                    const id = this.generateId();
+                    this._db.run(`INSERT INTO sms_settings (id, user_id) VALUES (?, ?)`, [id, userId], (err) => {
+                        if (err) {
+                            reject(err);
+                        }
+                        else {
+                            resolve({
+                                id,
+                                userId,
+                                isEnabled: false,
+                                message: 'Zaet sum, shte vurna obajdane sled nqkolko minuti.\n\nZapochnete chat tuk:\n[chat_link]\n\n',
+                                lastSentTime: null,
+                                sentCount: 0,
+                                sentCallIds: [],
+                                filterKnownContacts: true,
+                                createdAt: new Date().toISOString(),
+                                updatedAt: new Date().toISOString()
+                            });
+                        }
+                    });
+                }
+            });
+        });
+    }
+    async updateSMSSettings(userId, updates) {
+        return new Promise((resolve, reject) => {
+            const fields = [];
+            const values = [];
+            if (updates.isEnabled !== undefined) {
+                fields.push('is_enabled = ?');
+                values.push(updates.isEnabled ? 1 : 0);
+            }
+            if (updates.message !== undefined) {
+                fields.push('message_template = ?');
+                values.push(updates.message);
+            }
+            if (updates.lastSentTime !== undefined) {
+                fields.push('last_sent_time = ?');
+                values.push(updates.lastSentTime);
+            }
+            if (updates.sentCount !== undefined) {
+                fields.push('sent_count = ?');
+                values.push(updates.sentCount);
+            }
+            if (updates.sentCallIds !== undefined) {
+                fields.push('sent_call_ids = ?');
+                values.push(JSON.stringify(updates.sentCallIds));
+            }
+            if (updates.filterKnownContacts !== undefined) {
+                fields.push('filter_known_contacts = ?');
+                values.push(updates.filterKnownContacts ? 1 : 0);
+            }
+            if (fields.length === 0) {
+                resolve();
+                return;
+            }
+            fields.push('updated_at = CURRENT_TIMESTAMP');
+            values.push(userId);
+            this._db.run(`UPDATE sms_settings SET ${fields.join(', ')} WHERE user_id = ?`, values, (err) => {
+                if (err)
+                    reject(err);
+                else
+                    resolve();
+            });
+        });
+    }
+    async clearSMSHistory(userId) {
+        return new Promise((resolve, reject) => {
+            this._db.run(`UPDATE sms_settings 
+         SET sent_call_ids = '[]', updated_at = CURRENT_TIMESTAMP 
+         WHERE user_id = ?`, [userId], (err) => {
                 if (err)
                     reject(err);
                 else

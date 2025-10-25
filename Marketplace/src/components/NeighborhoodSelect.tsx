@@ -189,7 +189,10 @@ export default function NeighborhoodSelect({
       {/* Simple select for basic usage */}
       <select
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          console.log('🏘️ NeighborhoodSelect - Value changed:', e.target.value)
+          onChange(e.target.value)
+        }}
         required={required}
         disabled={disabled}
         className={className || defaultClasses}

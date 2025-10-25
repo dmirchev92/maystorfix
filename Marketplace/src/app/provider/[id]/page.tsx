@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { useParams } from 'next/navigation'
+import { useAuth } from '@/contexts/AuthContext'
 import { Header } from '@/components/Header'
 import { Footer } from '@/components/Footer'
 import ReviewsSection from '@/components/ReviewsSection'
@@ -29,6 +30,7 @@ interface ServiceProvider {
 
 export default function ProviderDetailPage() {
   const params = useParams()
+  const { user } = useAuth()
   const [provider, setProvider] = useState<ServiceProvider | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -43,7 +45,7 @@ export default function ProviderDetailPage() {
     try {
       console.log('🔄 Updating provider rating for:', providerId)
       // Call the backend to recalculate and update provider rating
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://192.168.0.129:3000/api/v1'}/reviews/provider/${providerId}/update-rating`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1'}/reviews/provider/${providerId}/update-rating`, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${localStorage.getItem('auth_token')}`,
@@ -158,7 +160,7 @@ export default function ProviderDetailPage() {
           setClickTracked(true)
           localStorage.setItem(userClickKey, 'true')
           
-          const trackUrl = `${process.env.NEXT_PUBLIC_API_URL || 'http://192.168.0.129:3000/api/v1'}/referrals/track/${providerId}`;
+          const trackUrl = `${process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1'}/referrals/track/${providerId}`;
           console.log(`[FRONTEND] Tracking profile click: ${trackUrl}`);
           
           // Get or generate visitor ID
@@ -376,7 +378,7 @@ export default function ProviderDetailPage() {
                         </div>
                       </div>
                       <span className="text-slate-300 text-sm">
-                        {(provider.rating || 0).toFixed(1)} ({provider.total_reviews || 0} отзива)
+                        {Number(provider.rating || 0).toFixed(1)} ({provider.total_reviews || 0} отзива)
                       </span>
                     </div>
                   </div>
@@ -546,14 +548,26 @@ export default function ProviderDetailPage() {
               )}
             </div>
 
-            <div className="space-y-3">
-              <button
-                onClick={() => setShowContactForm(true)}
-                className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 text-white py-3 px-4 rounded-lg hover:shadow-lg transform hover:scale-105 transition-all duration-300 font-medium"
-              >
-                ✉️ Изпрати съобщение
-              </button>
-            </div>
+            {/* Only show contact button if user is not viewing their own profile */}
+            {user?.id !== provider.id && (
+              <div className="space-y-3">
+                <button
+                  onClick={() => setShowContactForm(true)}
+                  className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 text-white py-3 px-4 rounded-lg hover:shadow-lg transform hover:scale-105 transition-all duration-300 font-medium"
+                >
+                  ✉️ Изпрати съобщение
+                </button>
+              </div>
+            )}
+            
+            {/* Show message when viewing own profile */}
+            {user?.id === provider.id && (
+              <div className="bg-blue-500/20 border border-blue-400/30 rounded-lg p-4 text-center">
+                <p className="text-blue-200 text-sm">
+                  👤 Това е вашият профил
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Quick Info */}
@@ -578,7 +592,7 @@ export default function ProviderDetailPage() {
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Рейтинг:</span>
-                <span className="text-slate-200">{(provider.rating || 0).toFixed(1)}/5</span>
+                <span className="text-slate-200">{Number(provider.rating || 0).toFixed(1)}/5</span>
               </div>
             </div>
           </div>
@@ -725,7 +739,7 @@ export default function ProviderDetailPage() {
                 {/* Left side - Rating with stars */}
                 <div className="flex items-center space-x-3 bg-white/15 backdrop-blur-md rounded-2xl px-6 py-4 border border-white/20 shadow-lg">
                   <div className="flex flex-col items-center">
-                    <span className="text-3xl font-bold text-white leading-none">{(provider.rating || 0).toFixed(1)}</span>
+                    <span className="text-3xl font-bold text-white leading-none">{Number(provider.rating || 0).toFixed(1)}</span>
                     <div className="flex space-x-1 text-lg mt-1">
                       {renderStarsDisplay(provider.rating || 0)}
                     </div>

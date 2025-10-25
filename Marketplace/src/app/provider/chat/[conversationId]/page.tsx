@@ -93,25 +93,45 @@ export default function ProviderChatPage() {
       setError(null)
 
       // Load conversation details and messages
-      console.log('💬 Loading conversation:', conversationId)
+      console.log('💬 Provider Chat - Loading conversation:', conversationId)
       
       const [conversationResponse, messagesResponse] = await Promise.all([
         apiClient.getMarketplaceConversation(conversationId),
         apiClient.getMarketplaceMessages(conversationId)
       ])
 
+      console.log('📦 Provider Chat - Full messages response:', JSON.stringify(messagesResponse, null, 2))
+      console.log('📦 Provider Chat - Messages response.data:', messagesResponse.data)
+      console.log('📦 Provider Chat - Messages response.data.data:', messagesResponse.data?.data)
+
       if (conversationResponse.data?.success) {
         setConversation(conversationResponse.data.data)
         console.log('✅ Conversation loaded:', conversationResponse.data.data)
       }
 
-      if (messagesResponse.data?.success && Array.isArray(messagesResponse.data.data)) {
-        setMessages(messagesResponse.data.data)
-        console.log('✅ Messages loaded:', messagesResponse.data.data.length)
+      if (messagesResponse.data?.success) {
+        // Backend returns { success: true, data: { messages: [...] } }
+        const messagesData = messagesResponse.data.data?.messages || messagesResponse.data.data
+        console.log('🔍 Provider Chat - Extracted messagesData:', messagesData)
+        console.log('🔍 Provider Chat - Is array?', Array.isArray(messagesData))
+        
+        if (Array.isArray(messagesData)) {
+          console.log('✅ Provider Chat - Setting', messagesData.length, 'messages')
+          console.log('📋 Provider Chat - First message:', messagesData[0])
+          console.log('📋 Provider Chat - Last message:', messagesData[messagesData.length - 1])
+          console.log('📋 Provider Chat - All message timestamps:', messagesData.map(m => ({ id: m.id, timestamp: m.sent_at || m.timestamp, message: m.message?.substring(0, 30) })))
+          setMessages(messagesData)
+        } else {
+          console.warn('⚠️ Provider Chat - Messages data is not an array:', messagesData)
+          setMessages([])
+        }
+      } else {
+        console.error('❌ Provider Chat - Messages response not successful:', messagesResponse.data)
       }
 
     } catch (err: any) {
-      console.error('Error loading conversation:', err)
+      console.error('❌ Provider Chat - Error loading conversation:', err)
+      console.error('❌ Provider Chat - Error details:', err.response?.data)
       setError('Неуспешно зареждане на разговора')
     } finally {
       setLoading(false)
@@ -120,7 +140,7 @@ export default function ProviderChatPage() {
 
   const initializeSocket = () => {
     try {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://192.168.0.129:3000/api/v1'
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://maystorfix.com/api/v1'
       const socketUrl = apiUrl.replace('/api/v1', '')
       
       console.log('💬 Provider connecting to socket:', socketUrl)

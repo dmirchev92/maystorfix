@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import NeighborhoodSelect from '@/components/NeighborhoodSelect'
@@ -16,6 +16,7 @@ interface RegistrationData {
   // SP specific fields
   companyName?: string
   serviceCategory?: string
+  city?: string
   neighborhood?: string
   acceptTerms: boolean
 }
@@ -33,7 +34,9 @@ const serviceCategories = [
   'Друго'
 ]
 
-export default function RegisterPage() {
+const cities = ['София', 'Пловдив', 'Варна', 'Бургас']
+
+function RegisterForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const [loading, setLoading] = useState(false)
@@ -47,6 +50,7 @@ export default function RegisterPage() {
     userType: 'customer',
     companyName: '',
     serviceCategory: '',
+    city: '',
     neighborhood: '',
     acceptTerms: false
   })
@@ -75,8 +79,21 @@ export default function RegisterPage() {
     return hasUpperCase && hasLowerCase && hasNumbers && hasSpecialChar && hasMinLength
   }
 
+  const getPasswordRequirements = (password: string) => {
+    return [
+      { label: 'Поне 8 символа', met: password.length >= 8 },
+      { label: 'Главна буква (A-Z)', met: /[A-Z]/.test(password) },
+      { label: 'Малка буква (a-z)', met: /[a-z]/.test(password) },
+      { label: 'Цифра (0-9)', met: /\d/.test(password) },
+      { label: 'Специален символ (@$!%*?&)', met: /[!@#$%^&*(),.?":{}|<>]/.test(password) }
+    ]
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+
+    console.log('🚀 handleSubmit called!')
+    console.log('📋 Form data:', formData)
 
     // Validation
     if (!formData.email || !formData.password || !formData.firstName || !formData.lastName || !formData.phoneNumber) {
@@ -124,10 +141,17 @@ export default function RegisterPage() {
         role: formData.userType === 'service_provider' ? 'tradesperson' : 'customer',
         ...(formData.userType === 'service_provider' && {
           serviceCategory: formData.serviceCategory,
-          companyName: formData.companyName
+          companyName: formData.companyName,
+          // Ensure city is sent; default to 'София' if a neighborhood is chosen but city not explicitly set
+          city: formData.city || (formData.neighborhood ? 'София' : ''),
+          neighborhood: formData.neighborhood
         }),
         gdprConsents: ['essential_service']
       }
+
+      console.log('🔍 Registration payload:', registrationPayload)
+      console.log('🔍 Form data neighborhood:', formData.neighborhood)
+      console.log('🔍 User type:', formData.userType)
 
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api/v1'}/auth/register`, {
         method: 'POST',
@@ -341,171 +365,47 @@ export default function RegisterPage() {
                     ))}
                   </select>
                 </div>
+
+                {/* City selection */}
+                <div>
+                  <label htmlFor="city" className="block text-sm font-medium text-slate-200">
+                    Град
+                  </label>
+                  <select
+                    id="city"
+                    value={formData.city || ''}
+                    onChange={(e) => {
+                      handleInputChange('city', e.target.value)
+                      // Clear neighborhood when city changes
+                      handleInputChange('neighborhood', '')
+                    }}
+                    className="mt-1 block w-full px-3 py-2 bg-slate-700/50 border border-white/10 text-white rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                  >
+                    <option value="">Изберете град</option>
+                    {cities.map((city) => (
+                      <option key={city} value={city}>
+                        {city}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Neighborhood field - only for Sofia */}
+                {formData.city === 'София' && (
+                  <div>
+                    <label htmlFor="neighborhood" className="block text-sm font-medium text-slate-200">
+                      Квартал в София
+                    </label>
+                    <NeighborhoodSelect
+                      value={formData.neighborhood || ''}
+                      onChange={(value) => handleInputChange('neighborhood', value)}
+                      placeholder="Изберете квартал"
+                      className="mt-1 block w-full px-3 py-2 bg-slate-700/50 border border-white/10 text-white rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                    />
+                  </div>
+                )}
               </>
             )}
-
-            {/* Neighborhood field for all users */}
-            <div>
-              <label htmlFor="neighborhood" className="block text-sm font-medium text-slate-200">
-                Квартал в София
-              </label>
-              <select
-                id="neighborhood"
-                name="neighborhood"
-                value={formData.neighborhood}
-                onChange={(e) => handleInputChange('neighborhood', e.target.value)}
-                className="mt-1 block w-full px-3 py-2 bg-slate-700/50 border border-white/10 text-white rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
-              >
-                <option value="">Изберете квартал</option>
-                <option value="7-и – 11-и километър">7-и – 11-и километър</option>
-                <option value="Абдовица">Абдовица</option>
-                <option value="Аерогарата">Аерогарата</option>
-                <option value="Американски колеж (вилна зона)">Американски колеж (вилна зона)</option>
-                <option value="БАН IV километър">БАН IV километър</option>
-                <option value="Банишора">Банишора</option>
-                <option value="Барите">Барите</option>
-                <option value="Батареята">Батареята</option>
-                <option value="Белите брези (квартал)">Белите брези (квартал)</option>
-                <option value="Бенковски (квартал)">Бенковски (квартал)</option>
-                <option value="Борово (квартал)">Борово (квартал)</option>
-                <option value="Ботунец">Ботунец</option>
-                <option value="Ботунец 1">Ботунец 1</option>
-                <option value="Ботунец 2">Ботунец 2</option>
-                <option value="Бояна (квартал на София)">Бояна (квартал на София)</option>
-                <option value="Бункера">Бункера</option>
-                <option value="Бъкстон">Бъкстон</option>
-                <option value="Васил Левски (квартал на София)">Васил Левски (квартал на София)</option>
-                <option value="Витоша (квартал)">Витоша (квартал)</option>
-                <option value="Воденицата">Воденицата</option>
-                <option value="Военна рампа">Военна рампа</option>
-                <option value="Враждебна">Враждебна</option>
-                <option value="Връбница-1">Връбница-1</option>
-                <option value="Връбница-2">Връбница-2</option>
-                <option value="Гевгелийски квартал">Гевгелийски квартал</option>
-                <option value="Гео Милев (квартал)">Гео Милев (квартал)</option>
-                <option value="Горна баня">Горна баня</option>
-                <option value="Горна баня (вилна зона)">Горна баня (вилна зона)</option>
-                <option value="Горубляне">Горубляне</option>
-                <option value="Гоце Делчев (квартал)">Гоце Делчев (квартал)</option>
-                <option value="Градина (квартал)">Градина (квартал)</option>
-                <option value="Група-Зоопарк">Група-Зоопарк</option>
-                <option value="Гърдова глава">Гърдова глава</option>
-                <option value="Дианабад">Дианабад</option>
-                <option value="Дианабад (промишлена зона)">Дианабад (промишлена зона)</option>
-                <option value="Димитър Миленков (квартал)">Димитър Миленков (квартал)</option>
-                <option value="Долни Смърдан">Долни Смърдан</option>
-                <option value="Драгалевци">Драгалевци</option>
-                <option value="Дружба (квартал на София)">Дружба (квартал на София)</option>
-                <option value="Друмо">Друмо</option>
-                <option value="Дървеница">Дървеница</option>
-                <option value="Експериментален">Експериментален</option>
-                <option value="Западен парк (квартал)">Западен парк (квартал)</option>
-                <option value="Захарна фабрика">Захарна фабрика</option>
-                <option value="Зона Б-18">Зона Б-18</option>
-                <option value="Зона Б-19">Зона Б-19</option>
-                <option value="Зона Б-5">Зона Б-5</option>
-                <option value="Зона Б-5-3">Зона Б-5-3</option>
-                <option value="Иван Вазов">Иван Вазов</option>
-                <option value="Изгрев">Изгрев</option>
-                <option value="Изток">Изток</option>
-                <option value="Илинден">Илинден</option>
-                <option value="Илиянци">Илиянци</option>
-                <option value="Искър">Искър</option>
-                <option value="Канала">Канала</option>
-                <option value="Карпузица">Карпузица</option>
-                <option value="Килиите">Килиите</option>
-                <option value="Киноцентъра">Киноцентъра</option>
-                <option value="Княжево">Княжево</option>
-                <option value="Красна поляна 1">Красна поляна 1</option>
-                <option value="Красна поляна 2">Красна поляна 2</option>
-                <option value="Красна поляна 3">Красна поляна 3</option>
-                <option value="Красно село">Красно село</option>
-                <option value="Кремиковци">Кремиковци</option>
-                <option value="Крива река">Крива река</option>
-                <option value="Кръстова вада">Кръстова вада</option>
-                <option value="Лагера">Лагера</option>
-                <option value="Лев Толстой (жилищен комплекс)">Лев Толстой (жилищен комплекс)</option>
-                <option value="Левски В">Левски В</option>
-                <option value="Левски Г">Левски Г</option>
-                <option value="Лозенец (квартал на София)">Лозенец (квартал на София)</option>
-                <option value="Люлин (вилна зона)">Люлин (вилна зона)</option>
-                <option value="Люлин (квартал)">Люлин (квартал)</option>
-                <option value="Мала кория">Мала кория</option>
-                <option value="Малинова долина">Малинова долина</option>
-                <option value="Малинова долина (жилищен комплекс)">Малинова долина (жилищен комплекс)</option>
-                <option value="Манастирски ливади">Манастирски ливади</option>
-                <option value="Манастирски ливади (жилищен комплекс)">Манастирски ливади (жилищен комплекс)</option>
-                <option value="Манастирски ливади - Б">Манастирски ливади - Б</option>
-                <option value="Младост 1">Младост 1</option>
-                <option value="Младост 1А">Младост 1А</option>
-                <option value="Младост 2">Младост 2</option>
-                <option value="Младост 3">Младост 3</option>
-                <option value="Младост 4">Младост 4</option>
-                <option value="Могилата (вилна зона)">Могилата (вилна зона)</option>
-                <option value="Модерно предградие">Модерно предградие</option>
-                <option value="Модерно предградие (промишлена зона)">Модерно предградие (промишлена зона)</option>
-                <option value="Надежда I">Надежда I</option>
-                <option value="Надежда II">Надежда II</option>
-                <option value="Надежда III">Надежда III</option>
-                <option value="Надежда IV">Надежда IV</option>
-                <option value="Национален киноцентър">Национален киноцентър</option>
-                <option value="Нова махала – Враждебна">Нова махала – Враждебна</option>
-                <option value="Нови силози">Нови силози</option>
-                <option value="Обеля">Обеля</option>
-                <option value="Обеля 1">Обеля 1</option>
-                <option value="Обеля 2">Обеля 2</option>
-                <option value="Овча купел">Овча купел</option>
-                <option value="Овча купел (жилищен комплекс)">Овча купел (жилищен комплекс)</option>
-                <option value="Орландовци">Орландовци</option>
-                <option value="Парк Бакърени гробища">Парк Бакърени гробища</option>
-                <option value="Подлозище">Подлозище</option>
-                <option value="Подуяне">Подуяне</option>
-                <option value="Полигона (квартал)">Полигона (квартал)</option>
-                <option value="Равнище (квартал)">Равнище (квартал)</option>
-                <option value="Разсадник-Коньовица">Разсадник-Коньовица</option>
-                <option value="Резиденция Бояна (квартал)">Резиденция Бояна (квартал)</option>
-                <option value="Република (квартал)">Република (квартал)</option>
-                <option value="Република-2">Република-2</option>
-                <option value="Света Троица (квартал)">Света Троица (квартал)</option>
-                <option value="Свобода (квартал)">Свобода (квартал)</option>
-                <option value="Секулица (квартал)">Секулица (квартал)</option>
-                <option value="Сердика (жилищен комплекс)">Сердика (жилищен комплекс)</option>
-                <option value="Сеславци">Сеславци</option>
-                <option value="Симеоново">Симеоново</option>
-                <option value="Славия (квартал)">Славия (квартал)</option>
-                <option value="Слатина (промишлена зона)">Слатина (промишлена зона)</option>
-                <option value="Смърдана">Смърдана</option>
-                <option value="Средец (промишлена зона)">Средец (промишлена зона)</option>
-                <option value="Стрелбище (квартал)">Стрелбище (квартал)</option>
-                <option value="Студентски град">Студентски град</option>
-                <option value="Сухата река">Сухата река</option>
-                <option value="Суходол (квартал)">Суходол (квартал)</option>
-                <option value="Толева махала">Толева махала</option>
-                <option value="Требич">Требич</option>
-                <option value="Триъгълника-Надежда">Триъгълника-Надежда</option>
-                <option value="Трънска махала">Трънска махала</option>
-                <option value="Факултета">Факултета</option>
-                <option value="Филиповци (жилищен комплекс)">Филиповци (жилищен комплекс)</option>
-                <option value="Филиповци (квартал)">Филиповци (квартал)</option>
-                <option value="Фондови жилища">Фондови жилища</option>
-                <option value="Фохар">Фохар</option>
-                <option value="Хаджи Димитър (жилищен комплекс)">Хаджи Димитър (жилищен комплекс)</option>
-                <option value="Хаджи Димитър (промишлена зона)">Хаджи Димитър (промишлена зона)</option>
-                <option value="Хиподрума">Хиподрума</option>
-                <option value="Хладилника">Хладилника</option>
-                <option value="Хладилника (промишлена зона)">Хладилника (промишлена зона)</option>
-                <option value="Христо Ботев (квартал на София)">Христо Ботев (квартал на София)</option>
-                <option value="Христо Смирненски (жилищен комплекс)">Христо Смирненски (жилищен комплекс)</option>
-                <option value="Център на София">Център на София</option>
-                <option value="Челопечене">Челопечене</option>
-                <option value="Чепинско шосе">Чепинско шосе</option>
-                <option value="Черния кос">Черния кос</option>
-                <option value="Черно конче">Черно конче</option>
-                <option value="Южен парк (квартал)">Южен парк (квартал)</option>
-                <option value="Яворов (жилищен комплекс)">Яворов (жилищен комплекс)</option>
-                <option value="Япаджа">Япаджа</option>
-              </select>
-            </div>
 
             <div>
               <label htmlFor="password" className="block text-sm font-medium text-slate-200">
@@ -522,9 +422,27 @@ export default function RegisterPage() {
                 className="mt-1 appearance-none relative block w-full px-3 py-2 bg-slate-700/50 border border-white/10 text-white placeholder-slate-400 rounded-md focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 focus:z-10 sm:text-sm"
                 placeholder="••••••••"
               />
-              <p className="mt-1 text-xs text-slate-400">
-                Поне 8 символа, главна буква, малка буква, цифра и специален символ
-              </p>
+              {/* Password strength indicator */}
+              {formData.password && (
+                <div className="mt-3 space-y-2">
+                  {getPasswordRequirements(formData.password).map((req, index) => (
+                    <div key={index} className="flex items-center text-xs">
+                      {req.met ? (
+                        <svg className="w-4 h-4 text-green-500 mr-2" fill="currentColor" viewBox="0 0 20 20">
+                          <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+                        </svg>
+                      ) : (
+                        <svg className="w-4 h-4 text-red-500 mr-2" fill="currentColor" viewBox="0 0 20 20">
+                          <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
+                        </svg>
+                      )}
+                      <span className={req.met ? 'text-green-500 font-medium' : 'text-slate-400'}>
+                        {req.label}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div>
@@ -542,6 +460,26 @@ export default function RegisterPage() {
                 className="mt-1 appearance-none relative block w-full px-3 py-2 bg-slate-700/50 border border-white/10 text-white placeholder-slate-400 rounded-md focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 focus:z-10 sm:text-sm"
                 placeholder="••••••••"
               />
+              {/* Password match indicator */}
+              {formData.confirmPassword && (
+                <div className="mt-2 flex items-center text-xs">
+                  {formData.password === formData.confirmPassword ? (
+                    <>
+                      <svg className="w-4 h-4 text-green-500 mr-2" fill="currentColor" viewBox="0 0 20 20">
+                        <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+                      </svg>
+                      <span className="text-green-500 font-medium">Паролите съвпадат</span>
+                    </>
+                  ) : (
+                    <>
+                      <svg className="w-4 h-4 text-red-500 mr-2" fill="currentColor" viewBox="0 0 20 20">
+                        <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
+                      </svg>
+                      <span className="text-red-500">Паролите не съвпадат</span>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex items-center">
@@ -574,5 +512,13 @@ export default function RegisterPage() {
         </div>
       </div>
     </div>
+  )
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen flex items-center justify-center">Loading...</div>}>
+      <RegisterForm />
+    </Suspense>
   )
 }

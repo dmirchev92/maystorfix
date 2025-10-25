@@ -203,8 +203,20 @@ router.post('/register',
         phoneNumber, 
         role, 
         businessId, 
-        gdprConsents 
+        gdprConsents,
+        serviceCategory,
+        companyName,
+        neighborhood
       } = req.body;
+
+      console.log('🔍 Backend received registration data:', {
+        email,
+        role,
+        serviceCategory,
+        companyName,
+        neighborhood,
+        hasNeighborhood: !!neighborhood
+      });
 
       // Validate GDPR compliance
       if (config.gdpr.enabled && !gdprConsents.includes(ConsentType.ESSENTIAL_SERVICE)) {
@@ -220,6 +232,9 @@ router.post('/register',
         role,
         businessId,
         gdprConsents,
+        serviceCategory,
+        companyName,
+        neighborhood,
         ipAddress: req.ip,
         userAgent: req.get('User-Agent')
       });

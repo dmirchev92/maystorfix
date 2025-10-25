@@ -4,13 +4,13 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ReviewService = void 0;
-const SQLiteDatabase_1 = require("../models/SQLiteDatabase");
+const DatabaseFactory_1 = require("../models/DatabaseFactory");
 const logger_1 = __importDefault(require("../utils/logger"));
 const uuid_1 = require("uuid");
 const NotificationService_1 = __importDefault(require("./NotificationService"));
 class ReviewService {
     constructor() {
-        this.db = new SQLiteDatabase_1.SQLiteDatabase();
+        this.db = DatabaseFactory_1.DatabaseFactory.getDatabase();
         this.notificationService = new NotificationService_1.default();
         this.initializeReviewTables();
     }
@@ -30,8 +30,8 @@ class ReviewService {
             timeliness INTEGER CHECK (timeliness >= 1 AND timeliness <= 5),
             value_for_money INTEGER CHECK (value_for_money >= 1 AND value_for_money <= 5),
             would_recommend INTEGER DEFAULT 1,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (case_id) REFERENCES marketplace_service_cases(id),
             FOREIGN KEY (customer_id) REFERENCES users(id),
             FOREIGN KEY (provider_id) REFERENCES users(id),
@@ -47,7 +47,7 @@ class ReviewService {
             await new Promise((resolve, reject) => {
                 this.db.db.run(`
           CREATE INDEX IF NOT EXISTS idx_reviews_provider 
-          ON case_reviews(provider_id, created_at DESC)
+          ON case_reviews(provider_id, created_at)
         `, (err) => {
                     if (err)
                         reject(err);
@@ -58,7 +58,7 @@ class ReviewService {
             await new Promise((resolve, reject) => {
                 this.db.db.run(`
           CREATE INDEX IF NOT EXISTS idx_reviews_customer 
-          ON case_reviews(customer_id, created_at DESC)
+          ON case_reviews(customer_id, created_at)
         `, (err) => {
                     if (err)
                         reject(err);
@@ -76,7 +76,7 @@ class ReviewService {
         try {
             const caseExists = await new Promise((resolve, reject) => {
                 this.db.db.get(`SELECT id FROM marketplace_service_cases 
-           WHERE id = ? AND customer_id = ? AND provider_id = ? AND status = 'closed'`, [reviewData.caseId, reviewData.customerId, reviewData.providerId], (err, row) => {
+           WHERE id = ? AND customer_id = ? AND provider_id = ? AND status = 'completed'`, [reviewData.caseId, reviewData.customerId, reviewData.providerId], (err, row) => {
                     if (err)
                         reject(err);
                     else
@@ -87,14 +87,21 @@ class ReviewService {
                 throw new Error('Case not found or not completed');
             }
             const existingReview = await new Promise((resolve, reject) => {
-                this.db.db.get('SELECT id FROM case_reviews WHERE case_id = ? AND customer_id = ? AND provider_id = ?', [reviewData.caseId, reviewData.customerId, reviewData.providerId], (err, row) => {
+                this.db.db.get('SELECT id, created_at FROM case_reviews WHERE case_id = ? AND customer_id = ? AND provider_id = ?', [reviewData.caseId, reviewData.customerId, reviewData.providerId], (err, row) => {
                     if (err)
                         reject(err);
                     else
-                        resolve(!!row);
+                        resolve(row);
                 });
             });
             if (existingReview) {
+                logger_1.default.warn('⚠️ Duplicate review attempt blocked', {
+                    existingReviewId: existingReview.id,
+                    existingCreatedAt: existingReview.created_at,
+                    caseId: reviewData.caseId,
+                    customerId: reviewData.customerId,
+                    providerId: reviewData.providerId
+                });
                 throw new Error('Review already exists for this case');
             }
             const reviewId = (0, uuid_1.v4)();
@@ -178,7 +185,7 @@ class ReviewService {
             AVG(communication) as avg_communication,
             AVG(timeliness) as avg_timeliness,
             AVG(value_for_money) as avg_value_for_money,
-            AVG(CAST(would_recommend AS FLOAT)) as recommendation_rate
+            AVG(CASE WHEN would_recommend THEN 1 ELSE 0 END) as recommendation_rate
            FROM case_reviews 
            WHERE provider_id = ?`, [providerId], (err, row) => {
                     if (err)
@@ -225,7 +232,7 @@ class ReviewService {
         try {
             const result = await new Promise((resolve, reject) => {
                 this.db.db.get(`SELECT 
-            CASE WHEN c.status = 'closed' AND c.customer_id = ? AND r.id IS NULL 
+            CASE WHEN c.status = 'completed' AND c.customer_id = ? AND r.id IS NULL 
             THEN 1 ELSE 0 END as can_review
            FROM marketplace_service_cases c
            LEFT JOIN case_reviews r ON c.id = r.case_id AND r.customer_id = ?
@@ -250,7 +257,7 @@ class ReviewService {
            FROM marketplace_service_cases c
            LEFT JOIN case_reviews r ON c.id = r.case_id AND r.customer_id = ?
            WHERE c.customer_id = ? 
-             AND c.status = 'closed' 
+             AND c.status = 'completed' 
              AND r.id IS NULL
            ORDER BY c.completed_at DESC`, [customerId, customerId], (err, rows) => {
                     if (err)
@@ -279,7 +286,7 @@ class ReviewService {
         try {
             const stats = await this.getProviderReviewStats(providerId);
             await new Promise((resolve, reject) => {
-                this.db.db.run(`UPDATE service_providers 
+                this.db.db.run(`UPDATE service_provider_profiles 
            SET rating = ?, total_reviews = ?, updated_at = datetime('now')
            WHERE user_id = ?`, [stats.averageRating, stats.totalReviews, providerId], function (err) {
                     if (err)

@@ -40,7 +40,6 @@ const Navigation: React.FC<NavigationProps> = ({ user, unreadCount = 0, onLogout
       { href: '/dashboard', label: 'Моето табло', icon: '📊' },
       { href: '/referrals', label: 'Препоръки', icon: '🎯' },
     ] : []),
-    { href: '/profile', label: 'Профил', icon: '👤' },
     { href: '/notifications', label: 'Известия', icon: '🔔', badge: unreadCount },
     ...(user?.role === 'tradesperson' || user?.role === 'service_provider' ? [
       { href: '/settings/sms', label: 'SMS Настройки', icon: '📱' }

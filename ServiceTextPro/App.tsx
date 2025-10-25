@@ -20,7 +20,9 @@ import AppNavigator from './src/navigation/AppNavigator';
 import { AuthScreen } from './src/screens/AuthScreen';
 import ApiService from './src/services/ApiService';
 import SocketIOService from './src/services/SocketIOService';
+import NotificationService from './src/services/NotificationService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { NotificationProvider } from './src/contexts/NotificationContext';
 
 interface User {
   id: string;
@@ -93,6 +95,15 @@ function AppContent() {
       console.log('🔌 App.tsx - Initializing Socket.IO connection...');
       await SocketIOService.getInstance().connect(token);
       console.log('✅ App.tsx - Socket.IO initialized globally');
+      
+      // Initialize notification service
+      console.log('📱 App.tsx - Initializing NotificationService...');
+      const notificationInitialized = await NotificationService.getInstance().initialize();
+      if (notificationInitialized) {
+        console.log('✅ App.tsx - NotificationService initialized successfully');
+      } else {
+        console.warn('⚠️ App.tsx - NotificationService initialization failed');
+      }
       
       // Also initialize call detection service (auto-initializes on getInstance)
       const { ModernCallDetectionService } = await import('./src/services/ModernCallDetectionService');
@@ -171,9 +182,11 @@ function AppContent() {
   }
 
   return (
-    <View style={[styles.container, { paddingTop: safeAreaInsets.top }]}>
-      <AppNavigator />
-    </View>
+    <NotificationProvider>
+      <View style={[styles.container, { paddingTop: safeAreaInsets.top }]}>
+        <AppNavigator />
+      </View>
+    </NotificationProvider>
   );
 }
 

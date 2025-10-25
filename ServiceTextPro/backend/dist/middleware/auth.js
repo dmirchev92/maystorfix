@@ -6,8 +6,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.authenticateToken = void 0;
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const config_1 = __importDefault(require("../utils/config"));
-const SQLiteDatabase_1 = require("../models/SQLiteDatabase");
-const database = new SQLiteDatabase_1.SQLiteDatabase();
+const DatabaseFactory_1 = require("../models/DatabaseFactory");
+const database = DatabaseFactory_1.DatabaseFactory.getDatabase();
 const authenticateToken = async (req, res, next) => {
     try {
         const authHeader = req.headers.authorization;

@@ -63,7 +63,11 @@ export default function ChatModal({ provider, isOpen, onClose }: ChatModalProps)
   const [customerName, setCustomerName] = useState('')
   const [customerEmail, setCustomerEmail] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [isStarted, setIsStarted] = useState(false)
+  const [formMode, setFormMode] = useState<'register' | 'login'>('register')
+  const [authError, setAuthError] = useState<string | null>(null)
   const [showUnifiedModal, setShowUnifiedModal] = useState(false)
   const [currentTemplate, setCurrentTemplate] = useState<any>(null)
   const [isSubmittingTemplate, setIsSubmittingTemplate] = useState(false)
@@ -97,27 +101,14 @@ export default function ChatModal({ provider, isOpen, onClose }: ChatModalProps)
         setCustomerEmail(user.email || '')
         setCustomerPhone(user.phoneNumber || '')
         
-        // Check for existing conversation
-        const savedConversationId = localStorage.getItem(conversationKey)
-        if (savedConversationId) {
-          console.log('🔍 Found saved conversation ID:', savedConversationId)
-          // Always create a new conversation for authenticated users to ensure customer_id is set
-          // The backend will return existing conversation if it already exists
-          console.log('🔄 Creating/getting conversation to ensure customer_id is set')
-          localStorage.removeItem(conversationKey)
-          await startConversation({ 
-            name: finalName, 
-            email: user.email || '', 
-            phone: user.phoneNumber || '' 
-          })
-        } else {
-          // Auto-start conversation for authenticated users
-          await startConversation({ 
-            name: finalName, 
-            email: user.email || '', 
-            phone: user.phoneNumber || '' 
-          })
-        }
+        // Always create/get conversation from backend (not localStorage)
+        // Backend will return existing conversation if one exists
+        console.log('🔄 Getting or creating conversation with provider:', provider.id)
+        await startConversation({ 
+          name: finalName, 
+          email: user.email || '', 
+          phone: user.phoneNumber || '' 
+        })
       }
     }
     
@@ -126,9 +117,21 @@ export default function ChatModal({ provider, isOpen, onClose }: ChatModalProps)
 
   // Join conversation room when modal opens
   useEffect(() => {
-    if (!isOpen || !conversationId || !socket || !isConnected) return
+    if (!isOpen || !conversationId || !socket || !isConnected) {
+      console.log('🔍 ChatModal - Socket join check:', {
+        isOpen,
+        conversationId,
+        hasSocket: !!socket,
+        isConnected
+      })
+      return
+    }
 
     console.log('🏠 ChatModal - Joining conversation room:', conversationId)
+    console.log('🔌 ChatModal - Socket state:', {
+      connected: socket.connected,
+      id: socket.id
+    })
     socket.emit('join-conversation', conversationId)
 
     return () => {
@@ -139,40 +142,139 @@ export default function ChatModal({ provider, isOpen, onClose }: ChatModalProps)
 
   // Setup real-time message listeners
   useEffect(() => {
-    if (!socket || !conversationId) return
+    if (!socket || !conversationId) {
+      console.log('🔍 ChatModal - Message listener check:', {
+        hasSocket: !!socket,
+        conversationId
+      })
+      return
+    }
+
+    console.log('👂 ChatModal - Setting up message listener for conversation:', conversationId)
 
     const handleNewMessage = (data: any) => {
-      console.log('💬 Customer received new message:', data)
+      console.log('💬 Customer received new message (V2):', data)
+      console.log('💬 Current conversation ID:', conversationId)
+      console.log('💬 Message conversation ID:', data.conversationId)
+      console.log('💬 IDs match:', data.conversationId === conversationId)
       
-      // Only add messages from providers (not our own messages)
-      if (data.conversationId === conversationId && data.messageId && data.senderType === 'provider') {
+      // New socket format: { conversationId, message: {...} }
+      if (data.conversationId === conversationId && data.message) {
+        const msg = data.message
         const newMessage: Message = {
-          id: data.messageId,
+          id: msg.id,
           conversationId: data.conversationId,
-          senderType: data.senderType,
-          senderName: data.senderName,
-          message: data.message,
-          messageType: data.messageType,
-          timestamp: data.timestamp
+          senderType: msg.senderType,
+          senderName: msg.senderName,
+          message: msg.body, // V2 uses 'body' instead of 'message'
+          messageType: msg.type,
+          timestamp: msg.sentAt || msg.createdAt
         }
         
         setMessages(prev => {
-          const messageExists = prev.some(msg => msg.id === data.messageId)
+          const messageExists = prev.some(m => m.id === msg.id)
           if (messageExists) return prev
           
-          console.log('📝 Adding provider message to customer chat:', newMessage)
+          console.log('📝 Adding message to customer chat:', newMessage)
           return [...prev, newMessage]
         })
         scrollToBottom()
       }
     }
 
-    socket.on('new_message', handleNewMessage)
+    // Listen for new V2 socket event
+    console.log('🎧 ChatModal - Registering listener for "message:new" event')
+    socket.on('message:new', handleNewMessage)
+
+    // Also listen for old event name in case backend is still using it
+    socket.on('new_message', (data: any) => {
+      console.log('⚠️ ChatModal - Received OLD "new_message" event:', data)
+      handleNewMessage(data)
+    })
 
     return () => {
+      console.log('🔇 ChatModal - Removing message listeners')
+      socket.off('message:new', handleNewMessage)
       socket.off('new_message', handleNewMessage)
     }
   }, [socket, conversationId])
+
+  const handleQuickRegister = async () => {
+    setAuthError(null)
+    
+    // Validation
+    if (!customerName || !customerEmail || !customerPhone || !password) {
+      setAuthError('Моля попълнете всички полета')
+      return
+    }
+    
+    if (password !== confirmPassword) {
+      setAuthError('Паролите не съвпадат')
+      return
+    }
+    
+    if (password.length < 6) {
+      setAuthError('Паролата трябва да е поне 6 символа')
+      return
+    }
+    
+    setLoading(true)
+    try {
+      // Register the user
+      const registerResponse = await apiClient.register({
+        email: customerEmail,
+        password: password,
+        firstName: customerName.split(' ')[0] || customerName,
+        lastName: customerName.split(' ').slice(1).join(' ') || '',
+        phoneNumber: customerPhone,
+        role: 'customer'
+      })
+      
+      if (registerResponse.data?.success) {
+        // Auto-login after registration
+        const { token } = await apiClient.login(customerEmail, password)
+        
+        if (token) {
+          // Token already saved by login method
+          // Reload page to update auth context
+          window.location.reload()
+        }
+      }
+    } catch (error: any) {
+      console.error('Registration error:', error)
+      const errorMessage = error.response?.data?.error?.message || error.response?.data?.message || 'Грешка при регистрация'
+      setAuthError(errorMessage)
+    } finally {
+      setLoading(false)
+    }
+  }
+  
+  const handleLogin = async () => {
+    setAuthError(null)
+    
+    // Validation
+    if (!customerEmail || !password) {
+      setAuthError('Моля въведете email и парола')
+      return
+    }
+    
+    setLoading(true)
+    try {
+      const { token } = await apiClient.login(customerEmail, password)
+      
+      if (token) {
+        // Token already saved by login method
+        // Reload page to update auth context
+        window.location.reload()
+      }
+    } catch (error: any) {
+      console.error('Login error:', error)
+      const errorMessage = error.response?.data?.error?.message || error.response?.data?.message || 'Грешка при вход'
+      setAuthError(errorMessage)
+    } finally {
+      setLoading(false)
+    }
+  }
 
   const startConversation = async (overrideData?: { name?: string, email?: string, phone?: string }) => {
     if (loading || isStarted) return
@@ -189,16 +291,13 @@ export default function ChatModal({ provider, isOpen, onClose }: ChatModalProps)
 
       console.log('🚀 Starting conversation with data:', data)
 
-      const response = await apiClient.createOrGetConversation(data)
+      // Use new Chat API V2
+      const response = await apiClient.createConversationV2(data)
       
-      if (response.data?.success && response.data?.data?.conversationId) {
-        const newConversationId = response.data.data.conversationId
+      if (response.data?.success && response.data?.data?.conversation?.id) {
+        const newConversationId = response.data.data.conversation.id
         setConversationId(newConversationId)
         setIsStarted(true)
-        
-        // Save to localStorage
-        localStorage.setItem(storageKey, JSON.stringify(data))
-        localStorage.setItem(conversationKey, newConversationId)
         
         // Load existing messages
         await loadMessages(newConversationId)
@@ -213,10 +312,30 @@ export default function ChatModal({ provider, isOpen, onClose }: ChatModalProps)
   const loadMessages = async (convId: string) => {
     try {
       setLoading(true)
-      const response = await apiClient.getMarketplaceMessages(convId)
-      if (response.data?.success && Array.isArray(response.data.data)) {
-        setMessages(response.data.data)
-        scrollToBottom()
+      // Use new Chat API V2
+      const response = await apiClient.getMessagesV2(convId, { limit: 100 })
+      console.log('💬 ChatModal V2 - Load messages response:', response.data)
+      
+      if (response.data?.success) {
+        // New API returns { success: true, data: { messages: [...] } }
+        const messagesData = response.data.data?.messages || []
+        console.log('💬 ChatModal V2 - Extracted messages:', messagesData)
+        
+        if (Array.isArray(messagesData)) {
+          // Map V2 message format to old format for compatibility
+          const mappedMessages = messagesData.map((m: any) => ({
+            id: m.id,
+            conversationId: m.conversationId,
+            senderType: m.senderType,
+            senderName: m.senderName,
+            message: m.body,
+            messageType: m.type,
+            timestamp: m.createdAt,
+            data: m.data
+          }))
+          setMessages(mappedMessages)
+          scrollToBottom()
+        }
       }
     } catch (error: any) {
       console.error('Error loading messages:', error)
@@ -239,11 +358,11 @@ export default function ChatModal({ provider, isOpen, onClose }: ChatModalProps)
         customerPhone: customerPhone
       }
       
-      const response = await apiClient.createOrGetConversation(data)
-      if (response.data?.success && response.data?.data?.conversationId) {
-        const newConversationId = response.data.data.conversationId
+      // Use new Chat API V2
+      const response = await apiClient.createConversationV2(data)
+      if (response.data?.success && response.data?.data?.conversation?.id) {
+        const newConversationId = response.data.data.conversation.id
         setConversationId(newConversationId)
-        localStorage.setItem(conversationKey, newConversationId)
         console.log('✅ Conversation recreated:', newConversationId)
       }
     } catch (error) {
@@ -338,10 +457,24 @@ ${Object.entries(formData).map(([key, value]) => {
   const handleCaseCreation = async (caseData: any) => {
     if (!conversationId) return
     
+    // Check if user is authenticated
+    if (!user || !user.id) {
+      console.error('❌ Cannot create case: User not authenticated')
+      alert('Моля, влезте в профила си, за да създадете заявка')
+      return
+    }
+    
     try {
       console.log('📋 ChatModal - Creating case with data:', caseData)
+      console.log('📋 ChatModal - User ID:', user.id)
       console.log('📋 ChatModal - Provider object:', provider)
       console.log('📋 ChatModal - Assignment type:', caseData.assignmentType)
+      
+      // Prevent Service Providers from creating cases for themselves
+      if (caseData.assignmentType === 'specific' && user.id === provider.id) {
+        alert('❌ Грешка: Не можете да създадете заявка за себе си като специалист.')
+        return
+      }
       
       // Prepare case data for API
       const casePayload = {
@@ -357,7 +490,7 @@ ${Object.entries(formData).map(([key, value]) => {
         assignmentType: caseData.assignmentType || 'specific',
         providerId: caseData.assignmentType === 'specific' ? provider.id : null,
         conversationId: conversationId,
-        customerId: user!.id, // Add the actual user ID
+        customerId: user.id, // Add the actual user ID
         customerName: customerName,
         customerEmail: customerEmail,
         customerPhone: customerPhone
@@ -389,12 +522,10 @@ ${caseData.assignmentType === 'specific'
 
         // Try to send notification message to chat (non-critical)
         try {
-          await apiClient.sendMessage({
-            conversationId,
-            senderType: 'customer',
-            senderName: customerName,
-            message: notificationMessage,
-            messageType: 'case_created'
+          // Use new Chat API V2
+          await apiClient.sendMessageV2(conversationId, {
+            type: 'system',
+            body: notificationMessage
           })
 
           // Add message to local state
@@ -440,24 +571,33 @@ ${caseData.assignmentType === 'specific'
       }
     }
 
+    console.log('📤 Sending message:', {
+      conversationId,
+      messagePreview: newMessage.substring(0, 50),
+      socketConnected: socket?.connected,
+      socketId: socket?.id
+    })
+
     setLoading(true)
     try {
-      const response = await apiClient.sendMessage({
-        conversationId,
-        senderType: 'customer',
-        senderName: customerName,
-        message: newMessage
+      // Use new Chat API V2
+      const response = await apiClient.sendMessageV2(conversationId, {
+        type: 'text',
+        body: newMessage
       })
+
+      console.log('✅ Message sent, response:', response.data)
 
       if (response.data?.success) {
         // Add customer message to UI immediately (won't come back via WebSocket)
+        const sentMessage = response.data.data?.message
         const newMsg: Message = {
-          id: response.data.data?.messageId || Date.now().toString(),
+          id: sentMessage?.id || Date.now().toString(),
           conversationId: conversationId,
           senderType: 'customer',
           senderName: customerName,
           message: newMessage,
-          timestamp: new Date().toISOString()
+          timestamp: sentMessage?.createdAt || new Date().toISOString()
         }
         
         setMessages(prev => [...prev, newMsg])
@@ -517,16 +657,29 @@ ${caseData.assignmentType === 'specific'
           {loading && messages.length === 0 ? (
             <div className="text-center text-slate-400">Зареждане...</div>
           ) : (
-            messages.map((msg) => (
+            messages.map((msg) => {
+              // Facebook Messenger logic:
+              // My messages = Gray (LEFT)
+              // Their messages = Purple (RIGHT)
+              console.log('🎨 Rendering message:', { 
+                id: msg.id, 
+                senderType: msg.senderType, 
+                message: msg.message?.substring(0, 20),
+                allKeys: Object.keys(msg)
+              })
+              const isMyMessage = msg.senderType === 'customer'
+              console.log('🎨 isMyMessage:', isMyMessage, 'will render:', isMyMessage ? 'GRAY LEFT' : 'PURPLE RIGHT')
+              
+              return (
               <div
                 key={msg.id}
-                className={`flex ${msg.senderType === 'customer' ? 'justify-end' : 'justify-start'}`}
+                className={`flex ${isMyMessage ? 'justify-start' : 'justify-end'}`}
               >
                 <div
                   className={`max-w-xs px-3 py-2 rounded-lg text-sm ${
-                    msg.senderType === 'customer'
-                      ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white'
-                      : 'bg-slate-700 text-slate-100 border border-slate-600'
+                    isMyMessage
+                      ? 'bg-slate-700 text-slate-100 border border-slate-600'
+                      : 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white'
                   }`}
                 >
                   <div>{msg.message}</div>
@@ -605,7 +758,7 @@ ${caseData.assignmentType === 'specific'
                   )}
                   
                   <div className={`text-xs mt-1 ${
-                    msg.senderType === 'customer' ? 'text-white/60' : 'text-slate-400'
+                    isMyMessage ? 'text-slate-400' : 'text-white/60'
                   }`}>
                     {new Date(msg.timestamp).toLocaleTimeString('bg-BG', {
                       hour: '2-digit',
@@ -614,7 +767,8 @@ ${caseData.assignmentType === 'specific'
                   </div>
                 </div>
               </div>
-            ))
+              )
+            })
           )}
           <div ref={messagesEndRef} />
         </div>
@@ -657,38 +811,122 @@ ${caseData.assignmentType === 'specific'
           </div>
         )}
 
-        {/* Start Chat Form */}
+        {/* Registration/Login Form */}
         {!isStarted && !loading && (
-          <div className="p-4 border-t border-slate-700 bg-slate-800/50">
-            <div className="space-y-3">
-              <input
-                type="text"
-                placeholder="Вашето име"
-                value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
-                className="w-full bg-slate-700 border border-slate-600 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-400"
-              />
-              <input
-                type="email"
-                placeholder="Email адрес"
-                value={customerEmail}
-                onChange={(e) => setCustomerEmail(e.target.value)}
-                className="w-full bg-slate-700 border border-slate-600 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-400"
-              />
-              <input
-                type="tel"
-                placeholder="Телефон"
-                value={customerPhone}
-                onChange={(e) => setCustomerPhone(e.target.value)}
-                className="w-full bg-slate-700 border border-slate-600 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-400"
-              />
+          <div className="p-4 border-t border-slate-700 bg-slate-800/50 max-h-96 overflow-y-auto">
+            {/* Mode Toggle */}
+            <div className="flex gap-2 mb-4">
               <button
-                onClick={() => startConversation()}
-                disabled={!customerName || !customerEmail}
-                className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 text-white py-2 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:shadow-lg transform hover:scale-105 transition-all duration-300"
+                onClick={() => setFormMode('register')}
+                className={`flex-1 py-2 px-4 rounded-lg text-sm font-medium transition-all ${
+                  formMode === 'register'
+                    ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white'
+                    : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+                }`}
               >
-                Започни разговор
+                Регистрация
               </button>
+              <button
+                onClick={() => setFormMode('login')}
+                className={`flex-1 py-2 px-4 rounded-lg text-sm font-medium transition-all ${
+                  formMode === 'login'
+                    ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white'
+                    : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+                }`}
+              >
+                Вход
+              </button>
+            </div>
+
+            {/* Error Message */}
+            {authError && (
+              <div className="mb-3 p-2 bg-red-500/20 border border-red-500/50 rounded-lg text-red-200 text-sm">
+                {authError}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              {/* Registration Form */}
+              {formMode === 'register' && (
+                <>
+                  <input
+                    type="text"
+                    placeholder="Вашето име"
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    className="w-full bg-slate-700 border border-slate-600 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-400"
+                  />
+                  <input
+                    type="email"
+                    placeholder="Email адрес"
+                    value={customerEmail}
+                    onChange={(e) => setCustomerEmail(e.target.value)}
+                    className="w-full bg-slate-700 border border-slate-600 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-400"
+                  />
+                  <input
+                    type="tel"
+                    placeholder="Телефон"
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    className="w-full bg-slate-700 border border-slate-600 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-400"
+                  />
+                  <input
+                    type="password"
+                    placeholder="Парола (мин. 6 символа)"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full bg-slate-700 border border-slate-600 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-400"
+                  />
+                  <input
+                    type="password"
+                    placeholder="Потвърди парола"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="w-full bg-slate-700 border border-slate-600 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-400"
+                  />
+                  <button
+                    onClick={handleQuickRegister}
+                    disabled={loading}
+                    className="w-full bg-gradient-to-r from-green-600 to-blue-600 text-white py-2 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:shadow-lg transform hover:scale-105 transition-all duration-300 font-medium"
+                  >
+                    {loading ? 'Регистриране...' : '🚀 Регистрирай се и започни чат'}
+                  </button>
+                  <p className="text-xs text-slate-400 text-center">
+                    Ще бъдете автоматично влезли след регистрацията
+                  </p>
+                </>
+              )}
+
+              {/* Login Form */}
+              {formMode === 'login' && (
+                <>
+                  <input
+                    type="email"
+                    placeholder="Email адрес"
+                    value={customerEmail}
+                    onChange={(e) => setCustomerEmail(e.target.value)}
+                    className="w-full bg-slate-700 border border-slate-600 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-400"
+                  />
+                  <input
+                    type="password"
+                    placeholder="Парола"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    onKeyPress={(e) => e.key === 'Enter' && handleLogin()}
+                    className="w-full bg-slate-700 border border-slate-600 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-400"
+                  />
+                  <button
+                    onClick={handleLogin}
+                    disabled={loading}
+                    className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 text-white py-2 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:shadow-lg transform hover:scale-105 transition-all duration-300 font-medium"
+                  >
+                    {loading ? 'Влизане...' : '🔓 Влез и започни чат'}
+                  </button>
+                  <p className="text-xs text-slate-400 text-center">
+                    Ще бъдете автоматично влезли и чатът ще се отвори
+                  </p>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -731,12 +969,10 @@ ${caseData.assignmentType === 'specific'
 Вашето мнение е важно за нас и помага на други клиенти да направят правилния избор.`;
 
           try {
-            await apiClient.sendMessage({
-              conversationId: conversationId!,
-              senderType: 'customer',
-              senderName: customerName,
-              message: thankYouMessage,
-              messageType: 'text'
+            // Use new Chat API V2
+            await apiClient.sendMessageV2(conversationId!, {
+              type: 'text',
+              body: thankYouMessage
             });
 
             // Add thank you message to local state

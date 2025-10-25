@@ -13,6 +13,16 @@ interface AvatarProps {
   onClick?: () => void;
 }
 
+// Shared size classes
+const sizes = {
+  xs: 'h-6 w-6 text-xs',
+  sm: 'h-8 w-8 text-sm',
+  md: 'h-10 w-10 text-base',
+  lg: 'h-12 w-12 text-lg',
+  xl: 'h-16 w-16 text-xl',
+  '2xl': 'h-20 w-20 text-2xl'
+};
+
 const Avatar: React.FC<AvatarProps> = ({
   src,
   alt,
@@ -52,15 +62,6 @@ const Avatar: React.FC<AvatarProps> = ({
     }, 0);
     
     return colors[Math.abs(hash) % colors.length];
-  };
-
-  const sizes = {
-    xs: 'h-6 w-6 text-xs',
-    sm: 'h-8 w-8 text-sm',
-    md: 'h-10 w-10 text-base',
-    lg: 'h-12 w-12 text-lg',
-    xl: 'h-16 w-16 text-xl',
-    '2xl': 'h-20 w-20 text-2xl'
   };
 
   const variants = {

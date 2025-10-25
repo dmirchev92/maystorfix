@@ -4,11 +4,11 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SmartMatchingService = void 0;
-const SQLiteDatabase_1 = require("../models/SQLiteDatabase");
+const DatabaseFactory_1 = require("../models/DatabaseFactory");
 const logger_1 = __importDefault(require("../utils/logger"));
 class SmartMatchingService {
     constructor() {
-        this.db = new SQLiteDatabase_1.SQLiteDatabase();
+        this.db = DatabaseFactory_1.DatabaseFactory.getDatabase();
     }
     async findBestProviders(caseData, limit = 10) {
         try {

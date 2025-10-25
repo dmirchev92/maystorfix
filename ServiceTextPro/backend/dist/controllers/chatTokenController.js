@@ -4,11 +4,25 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
-const ChatTokenService_1 = require("../services/ChatTokenService");
+const express_rate_limit_1 = __importDefault(require("express-rate-limit"));
 const auth_1 = require("../middleware/auth");
+const ChatTokenService_1 = require("../services/ChatTokenService");
 const logger_1 = __importDefault(require("../utils/logger"));
 const types_1 = require("../types");
 const config_1 = __importDefault(require("../utils/config"));
+const tokenRateLimit = (0, express_rate_limit_1.default)({
+    windowMs: 15 * 60 * 1000,
+    max: 5,
+    message: {
+        success: false,
+        error: {
+            code: 'RATE_LIMIT_EXCEEDED',
+            message: 'Too many token generation attempts. Please try again later.'
+        }
+    },
+    standardHeaders: true,
+    legacyHeaders: false
+});
 const router = (0, express_1.Router)();
 const chatTokenService = new ChatTokenService_1.ChatTokenService();
 router.get('/public/:spIdentifier/validate/:token', async (req, res, next) => {
@@ -142,7 +156,7 @@ router.get('/tokens/current', auth_1.authenticateToken, async (req, res, next) =
         return next(error);
     }
 });
-router.post('/tokens/regenerate', auth_1.authenticateToken, async (req, res, next) => {
+router.post('/tokens/regenerate', tokenRateLimit, auth_1.authenticateToken, async (req, res, next) => {
     try {
         const userId = req.user?.id;
         if (!userId) {

@@ -5,6 +5,8 @@ export type RootStackParamList = {
 
 export type MainTabParamList = {
   Dashboard: undefined;
+  Cases: undefined;
+  IncomeDashboard: undefined;
   Chat: undefined;
   ChatDetail: {
     conversationId: string;

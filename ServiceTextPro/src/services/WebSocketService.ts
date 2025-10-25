@@ -50,8 +50,8 @@ class WebSocketService {
   private listeners: Map<string, Array<(data: any) => void>> = new Map();
   
   // Backend configuration
-  private backendUrl = 'ws://192.168.0.129:3000'; // Match the backend server URL
-  private apiBaseUrl = 'http://192.168.0.129:3000/api'; // Match the backend API URL
+  private backendUrl = 'wss://maystorfix.com'; // Production WebSocket URL
+  private apiBaseUrl = 'https://maystorfix.com/api'; // Production API URL
 
   private constructor() {
     this.setupEventListeners();

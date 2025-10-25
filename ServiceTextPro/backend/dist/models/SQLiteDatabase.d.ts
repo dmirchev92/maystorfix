@@ -40,6 +40,7 @@ export declare class SQLiteDatabase {
     getNeighborhoodsInCity(city: string): Promise<string[]>;
     createOrGetConversation(data: {
         providerId: string;
+        customerId?: string;
         customerName: string;
         customerEmail: string;
         customerPhone?: string;
@@ -85,6 +86,16 @@ export declare class SQLiteDatabase {
     addCaseToQueue(caseId: string, originalProviderId: string): Promise<string>;
     getAvailableCasesFromQueue(providerId: string, limit?: number): Promise<any[]>;
     markMessagesAsRead(conversationId: string, senderType: 'customer' | 'provider'): Promise<void>;
+    getSMSSettings(userId: string): Promise<any>;
+    updateSMSSettings(userId: string, updates: {
+        isEnabled?: boolean;
+        message?: string;
+        lastSentTime?: number;
+        sentCount?: number;
+        sentCallIds?: string[];
+        filterKnownContacts?: boolean;
+    }): Promise<void>;
+    clearSMSHistory(userId: string): Promise<void>;
     close(): void;
 }
 //# sourceMappingURL=SQLiteDatabase.d.ts.map

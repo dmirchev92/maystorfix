@@ -51,6 +51,7 @@ const types_1 = require("./types");
 const authController_1 = __importDefault(require("./controllers/authController"));
 const gdprController_1 = __importDefault(require("./controllers/gdprController"));
 const messagingController_1 = __importDefault(require("./controllers/messagingController"));
+const adminController_1 = __importDefault(require("./controllers/adminController"));
 const marketplaceController = __importStar(require("./controllers/marketplaceController"));
 const referralController = __importStar(require("./controllers/referralController"));
 const chatController = __importStar(require("./controllers/chatController"));
@@ -105,26 +106,24 @@ class ServiceTextProServer {
                 preload: true
             }
         }));
-        if (config_1.default.security.cors.enabled) {
-            this.app.use((0, cors_1.default)({
-                origin: config_1.default.security.cors.origin,
-                credentials: config_1.default.security.cors.credentials,
-                methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-                allowedHeaders: [
-                    'Origin',
-                    'X-Requested-With',
-                    'Content-Type',
-                    'Accept',
-                    'Authorization',
-                    'X-Request-ID',
-                    'X-GDPR-Consent',
-                    'X-Data-Processing-Basis'
-                ]
-            }));
-        }
+        this.app.use((0, cors_1.default)({
+            origin: config_1.default.security.cors.enabled ? config_1.default.security.cors.origin : ['http://localhost:3000', 'http://192.168.0.129:3002', 'http://46.224.11.139'],
+            credentials: config_1.default.security.cors.enabled ? config_1.default.security.cors.credentials : true,
+            methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+            allowedHeaders: [
+                'Origin',
+                'X-Requested-With',
+                'Content-Type',
+                'Accept',
+                'Authorization',
+                'X-Request-ID',
+                'X-GDPR-Consent',
+                'X-Data-Processing-Basis'
+            ]
+        }));
         const limiter = (0, express_rate_limit_1.default)({
             windowMs: config_1.default.security.rateLimit.windowMs,
-            max: config_1.default.security.rateLimit.maxRequests,
+            max: process.env.NODE_ENV === 'production' ? config_1.default.security.rateLimit.maxRequests : 10000,
             message: {
                 error: 'Too many requests from this IP, please try again later.',
                 code: 'RATE_LIMIT_EXCEEDED'
@@ -157,7 +156,13 @@ class ServiceTextProServer {
         if (!fs_1.default.existsSync(uploadsDir)) {
             fs_1.default.mkdirSync(uploadsDir, { recursive: true });
         }
-        this.app.use('/uploads', express_1.default.static(uploadsDir));
+        this.app.use('/uploads', (req, res, next) => {
+            res.header('Access-Control-Allow-Origin', '*');
+            res.header('Access-Control-Allow-Methods', 'GET');
+            res.header('Access-Control-Allow-Headers', 'Content-Type');
+            res.header('Cross-Origin-Resource-Policy', 'cross-origin');
+            next();
+        }, express_1.default.static(uploadsDir));
         this.app.use(express_1.default.json({
             limit: '10mb',
             verify: (req, res, buf) => {
@@ -310,9 +315,11 @@ class ServiceTextProServer {
         this.app.use('/api/v1/auth', authController_1.default);
         this.app.use('/api/v1/gdpr', gdprController_1.default);
         this.app.use('/api/v1/messaging', messagingController_1.default);
+        this.app.use('/api/v1/admin', adminController_1.default);
         this.app.get('/api/v1/marketplace/providers/search', marketplaceController.searchProviders);
         this.app.get('/api/v1/marketplace/providers/:id', marketplaceController.getProvider);
         this.app.post('/api/v1/marketplace/providers/profile', marketplaceController.createOrUpdateProfile);
+        this.app.put('/api/v1/auth/profile', auth_1.authenticateToken, marketplaceController.updateUserProfile);
         this.app.get('/api/v1/marketplace/categories', marketplaceController.getServiceCategories);
         this.app.get('/api/v1/marketplace/locations/cities', marketplaceController.getCities);
         this.app.get('/api/v1/marketplace/locations/neighborhoods', marketplaceController.getNeighborhoods);
@@ -320,11 +327,10 @@ class ServiceTextProServer {
         this.app.get('/api/v1/marketplace/inquiries', marketplaceController.getInquiries);
         this.app.post('/api/v1/marketplace/reviews', marketplaceController.addReview);
         this.app.post('/api/v1/marketplace/conversations/:conversationId/messages', marketplaceController.sendMessage);
+        this.app.put('/api/v1/marketplace/conversations/:conversationId', marketplaceController.updateConversation);
         this.app.post('/api/v1/chat/conversations', chatController.startConversation);
         this.app.post('/api/v1/chat/messages', chatController.sendMessage);
         this.app.get('/api/v1/chat/messages', chatController.getAllMessages);
-        this.app.get('/api/v1/chat/conversations/:conversationId/messages', chatController.getMessages);
-        this.app.get('/api/v1/chat/conversations/:conversationId', chatController.getConversation);
         this.app.get('/api/v1/chat/provider/:providerId/conversations', chatController.getProviderConversations);
         this.app.put('/api/v1/chat/conversations/:conversationId/read', chatController.markAsRead);
         this.app.get('/api/v1/referrals/code', auth_1.authenticateToken, referralController.getReferralCode);
@@ -336,114 +342,46 @@ class ServiceTextProServer {
         this.app.post('/api/v1/referrals/rewards/:rewardId/apply', auth_1.authenticateToken, referralController.applyReward);
         this.app.get('/api/v1/referrals/validate/:code', referralController.validateReferralCode);
         this.app.post('/api/v1/cases', caseController.createCase);
-        this.app.get('/api/v1/cases/provider/:providerId', caseController.getProviderCases);
-        this.app.post('/api/v1/cases/:caseId/decline', caseController.declineCase);
-        this.app.get('/api/v1/cases/queue/:providerId', caseController.getAvailableCases);
-        this.app.post('/api/v1/cases/:caseId/accept', caseController.acceptCase);
-        this.app.post('/api/v1/cases/:caseId/complete', caseController.completeCase);
         this.app.get('/api/v1/cases', caseController.getCasesWithFilters);
         this.app.get('/api/v1/cases/stats', caseController.getCaseStats);
+        this.app.get('/api/v1/cases/provider/:providerId', caseController.getProviderCases);
+        this.app.get('/api/v1/cases/queue/:providerId', caseController.getAvailableCases);
+        this.app.get('/api/v1/cases/:caseId', caseController.getCase);
         this.app.get('/api/v1/cases/:caseId/smart-matches', caseController.getSmartMatches);
+        this.app.post('/api/v1/cases/:caseId/decline', caseController.declineCase);
+        this.app.post('/api/v1/cases/:caseId/accept', caseController.acceptCase);
+        this.app.put('/api/v1/cases/:caseId/accept', caseController.acceptCase);
+        this.app.post('/api/v1/cases/:caseId/complete', caseController.completeCase);
+        this.app.put('/api/v1/cases/:caseId/complete', caseController.completeCase);
+        this.app.put('/api/v1/cases/:caseId/status', caseController.updateCaseStatus);
         this.app.post('/api/v1/cases/:caseId/auto-assign', caseController.autoAssignCase);
-        this.app.get('/api/v1/notifications', notificationController.getUserNotifications);
-        this.app.get('/api/v1/notifications/unread-count', notificationController.getUnreadCount);
-        this.app.post('/api/v1/notifications/:notificationId/read', notificationController.markAsRead);
-        this.app.post('/api/v1/notifications/mark-all-read', notificationController.markAllAsRead);
-        this.app.post('/api/v1/notifications/test', notificationController.createTestNotification);
+        this.app.get('/api/v1/cases/declined/:providerId', auth_1.authenticateToken, caseController.getDeclinedCases);
+        this.app.post('/api/v1/cases/:caseId/undecline', auth_1.authenticateToken, caseController.undeclineCase);
+        this.app.get('/api/v1/income/provider/:providerId', auth_1.authenticateToken, caseController.getIncomeStats);
+        this.app.get('/api/v1/income/provider/:providerId/years', auth_1.authenticateToken, caseController.getIncomeYears);
+        this.app.get('/api/v1/income/provider/:providerId/method/:paymentMethod', auth_1.authenticateToken, caseController.getIncomeTransactionsByMethod);
+        this.app.get('/api/v1/income/provider/:providerId/month/:month', auth_1.authenticateToken, caseController.getIncomeTransactionsByMonth);
+        this.app.put('/api/v1/income/:incomeId', auth_1.authenticateToken, caseController.updateIncomeTransaction);
+        this.app.get('/api/v1/notifications', auth_1.authenticateToken, notificationController.getUserNotifications);
+        this.app.get('/api/v1/notifications/unread-count', auth_1.authenticateToken, notificationController.getUnreadCount);
+        this.app.post('/api/v1/notifications/:notificationId/read', auth_1.authenticateToken, notificationController.markAsRead);
+        this.app.post('/api/v1/notifications/mark-all-read', auth_1.authenticateToken, notificationController.markAllAsRead);
+        this.app.post('/api/v1/notifications/test', auth_1.authenticateToken, notificationController.createTestNotification);
         this.app.post('/api/v1/reviews', auth_1.authenticateToken, reviewController.createReview);
         this.app.get('/api/v1/reviews/provider/:providerId', reviewController.getProviderReviews);
         this.app.get('/api/v1/reviews/provider/:providerId/stats', reviewController.getProviderReviewStats);
+        this.app.post('/api/v1/reviews/provider/:providerId/update-rating', reviewController.updateProviderRating);
         this.app.get('/api/v1/reviews/case/:caseId/can-review', auth_1.authenticateToken, reviewController.canReviewCase);
         this.app.get('/api/v1/reviews/pending', auth_1.authenticateToken, reviewController.getPendingReviews);
         this.app.post('/api/v1/reviews/request', reviewController.sendReviewRequest);
-        this.app.get('/api/v1/dashboard/stats', (req, res) => {
-            res.json({
-                success: true,
-                data: {
-                    totalCalls: 0,
-                    missedCalls: 0,
-                    responseRate: 100,
-                    avgResponseTime: '0m 0s',
-                    activeConversations: 0
-                },
-                metadata: {
-                    timestamp: new Date().toISOString(),
-                    version: config_1.default.app.version
-                }
-            });
-        });
-        this.app.get('/api/v1/gdpr/privacy-notice', (req, res) => {
-            res.json({
-                success: true,
-                data: {
-                    privacyPolicy: config_1.default.gdpr.urls.privacyPolicy,
-                    termsOfService: config_1.default.gdpr.urls.termsOfService,
-                    cookiePolicy: config_1.default.gdpr.urls.cookiePolicy,
-                    dpoContact: config_1.default.gdpr.dpo,
-                    dataRetentionPolicies: {
-                        conversationData: `${config_1.default.gdpr.dataRetention.conversationMonths} months`,
-                        businessData: `${config_1.default.gdpr.dataRetention.businessDataMonths} months`,
-                        analyticsData: `${config_1.default.gdpr.dataRetention.analyticsMonths} months`,
-                        auditLogs: `${config_1.default.gdpr.dataRetention.auditLogMonths} months`
-                    },
-                    userRights: [
-                        'Right to information',
-                        'Right of access',
-                        'Right to rectification',
-                        'Right to erasure',
-                        'Right to restrict processing',
-                        'Right to data portability',
-                        'Right to object'
-                    ]
-                },
-                gdpr: {
-                    dataProcessingBasis: 'legal_obligation',
-                    retentionPeriod: 'indefinite (legal requirement)',
-                    rightsInformation: 'This information is provided as required by GDPR Article 13-14'
-                }
-            });
-        });
-        if (config_1.default.features.swagger) {
-            this.app.get('/api/v1/docs', (req, res) => {
-                res.json({
-                    message: 'ServiceText Pro API Documentation',
-                    version: config_1.default.app.version,
-                    endpoints: {
-                        authentication: '/api/v1/auth/*',
-                        gdpr: '/api/v1/gdpr/*',
-                        business: '/api/v1/business/*',
-                        messaging: '/api/v1/messaging/*',
-                        analytics: '/api/v1/analytics/*'
-                    },
-                    gdprCompliance: true
-                });
-            });
-        }
-        this.app.use((req, res, next) => {
-            req.io = this.io;
-            next();
-        });
-        this.app.use('/api/v1/auth', authController_1.default);
-        this.app.use('/api/v1/gdpr', gdprController_1.default);
-        this.app.use('/api/v1/messaging', messagingController_1.default);
-        this.app.get('/api/v1/marketplace/providers/search', marketplaceController.searchProviders);
-        this.app.get('/api/v1/marketplace/providers/:id', marketplaceController.getProvider);
-        this.app.post('/api/v1/marketplace/providers/profile', marketplaceController.createOrUpdateProfile);
-        this.app.get('/api/v1/marketplace/categories', marketplaceController.getServiceCategories);
-        this.app.get('/api/v1/marketplace/locations/cities', marketplaceController.getCities);
-        this.app.get('/api/v1/marketplace/locations/neighborhoods', marketplaceController.getNeighborhoods);
-        this.app.post('/api/v1/marketplace/inquiries', marketplaceController.createInquiry);
-        this.app.get('/api/v1/marketplace/inquiries', marketplaceController.getInquiries);
-        this.app.post('/api/v1/marketplace/reviews', marketplaceController.addReview);
-        this.app.post('/api/v1/marketplace/conversations/:conversationId/messages', marketplaceController.sendMessage);
-        this.app.post('/api/v1/chat/conversations', chatController.startConversation);
-        this.app.post('/api/v1/chat/messages', chatController.sendMessage);
-        this.app.get('/api/v1/chat/messages', chatController.getAllMessages);
         this.app.get('/api/v1/chat/conversations/:conversationId/messages', chatController.getMessages);
         this.app.get('/api/v1/chat/conversations/:conversationId', chatController.getConversation);
-        this.app.get('/api/v1/chat/provider/:providerId/conversations', chatController.getProviderConversations);
-        this.app.put('/api/v1/chat/conversations/:conversationId/read', chatController.markAsRead);
-        this.app.use('/api/v1/chat', require('./controllers/chatTokenController').default);
+        this.app.get('/api/v1/chat/user/:userId/conversations', chatController.getUserConversations);
+        this.app.get('/api/v1/chat/unified/:conversationId/messages', chatController.getUnifiedMessages);
+        const chatTokenRoutes = require('./controllers/chatTokenController').default;
+        this.app.use('/api/v1/chat', chatTokenRoutes);
+        const smsController = require('./controllers/smsController').default;
+        this.app.use('/api/v1/sms', smsController);
         this.app.post('/api/v1/uploads/image', async (req, res) => {
             try {
                 const { userId, filename, data } = req.body;
@@ -465,25 +403,6 @@ class ServiceTextProServer {
             }
         });
         this.app.get('/api/v1/users/:userId/public-id', chatController.getUserPublicId);
-        this.app.get('/api/v1/chat/user/:userId/conversations', chatController.getUserConversations);
-        this.app.get('/api/v1/chat/unified/:conversationId/messages', chatController.getUnifiedMessages);
-        this.app.get('/api/v1/dashboard/stats', (req, res) => {
-            res.json({
-                success: true,
-                data: {
-                    totalCalls: 0,
-                    missedCalls: 0,
-                    responseRate: 0,
-                    avgResponseTime: 0,
-                    activeConversations: 0
-                },
-                gdpr: {
-                    dataProcessingBasis: 'legitimate_interest',
-                    retentionPeriod: '24 hours',
-                    rightsInformation: config_1.default.gdpr.urls.privacyPolicy
-                }
-            });
-        });
         this.app.post('/api/v1/sync/missed-calls', (req, res) => {
             const { missedCalls } = req.body;
             logger_1.default.info('Missed calls sync request', {
@@ -610,8 +529,14 @@ class ServiceTextProServer {
             process.exit(1);
         });
         process.on('unhandledRejection', (reason, promise) => {
-            logger_1.default.error('Unhandled promise rejection', { reason, promise });
-            process.exit(1);
+            logger_1.default.error('Unhandled promise rejection', {
+                reason: reason?.message || reason?.toString() || 'Unknown reason',
+                stack: reason?.stack,
+                promiseString: promise?.toString()
+            });
+            if (process.env.NODE_ENV === 'production') {
+                process.exit(1);
+            }
         });
     }
     initializeGracefulShutdown() {

@@ -148,7 +148,7 @@ router.put('/users/:userId/status',
       await new Promise<void>((resolve, reject) => {
         db.db.run(`
           UPDATE users 
-          SET is_active = ?, updated_at = datetime('now')
+          SET is_active = ?, updated_at = CURRENT_TIMESTAMP
           WHERE id = ?
         `, [isActive ? 1 : 0, userId], function(err: any) {
           if (err) reject(err);

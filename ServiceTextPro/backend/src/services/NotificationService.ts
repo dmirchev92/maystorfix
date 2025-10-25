@@ -1,4 +1,4 @@
-import { SQLiteDatabase } from '../models/SQLiteDatabase';
+import { DatabaseFactory } from '../models/DatabaseFactory';
 import logger from '../utils/logger';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -20,11 +20,11 @@ interface NotificationTemplate {
 }
 
 export class NotificationService {
-  private db: SQLiteDatabase;
+  private db: any; // DatabaseFactory returns SQLiteDatabase | PostgreSQLDatabase
   private wsConnections: Map<string, any> = new Map(); // Store WebSocket connections by user ID
 
   constructor() {
-    this.db = new SQLiteDatabase();
+    this.db = DatabaseFactory.getDatabase();
     this.initializeNotificationTables();
   }
 
@@ -43,10 +43,10 @@ export class NotificationService {
             message TEXT NOT NULL,
             data TEXT,
             read INTEGER DEFAULT 0,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (user_id) REFERENCES users(id)
           )
-        `, (err) => {
+        `, (err: Error | null) => {
           if (err) reject(err);
           else resolve();
         });
@@ -56,8 +56,8 @@ export class NotificationService {
       await new Promise<void>((resolve, reject) => {
         this.db.db.run(`
           CREATE INDEX IF NOT EXISTS idx_notifications_user_read 
-          ON notifications(user_id, read, created_at DESC)
-        `, (err) => {
+          ON notifications(user_id, read, created_at)
+        `, (err: Error | null) => {
           if (err) reject(err);
           else resolve();
         });
@@ -108,7 +108,7 @@ export class NotificationService {
           `INSERT INTO notifications (id, user_id, type, title, message, data, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
           [notificationId, userId, type, title, message, JSON.stringify(data), now],
-          function(err) {
+          function(err: Error | null) {
             if (err) reject(err);
             else resolve();
           }
@@ -174,9 +174,9 @@ export class NotificationService {
   async getUnreadCount(userId: string): Promise<number> {
     return new Promise((resolve, reject) => {
       this.db.db.get(
-        'SELECT COUNT(*) as count FROM notifications WHERE user_id = ? AND read = 0',
+        'SELECT COUNT(*) as count FROM notifications WHERE user_id = ? AND read = FALSE',
         [userId],
-        (err, row: any) => {
+        (err: Error | null, row: any) => {
           if (err) reject(err);
           else resolve(row?.count || 0);
         }
@@ -200,7 +200,7 @@ export class NotificationService {
         this.db.db.get(
           'SELECT COUNT(*) as count FROM notifications WHERE user_id = ?',
           [userId],
-          (err, row: any) => {
+          (err: Error | null, row: any) => {
             if (err) reject(err);
             else resolve(row?.count || 0);
           }
@@ -215,12 +215,12 @@ export class NotificationService {
            ORDER BY created_at DESC 
            LIMIT ? OFFSET ?`,
           [userId, limit, offset],
-          (err, rows: any[]) => {
+          (err: Error | null, rows: any[]) => {
             if (err) reject(err);
             else {
               const parsed = rows.map(row => ({
                 ...row,
-                data: row.data ? JSON.parse(row.data) : null,
+                data: row.data ? (typeof row.data === 'string' ? JSON.parse(row.data) : row.data) : null,
                 read: !!row.read
               }));
               resolve(parsed);
@@ -244,9 +244,9 @@ export class NotificationService {
     try {
       await new Promise<void>((resolve, reject) => {
         this.db.db.run(
-          'UPDATE notifications SET read = 1 WHERE id = ? AND user_id = ?',
+          'UPDATE notifications SET read = TRUE WHERE id = ? AND user_id = ?',
           [notificationId, userId],
-          function(err) {
+          function(err: Error | null) {
             if (err) reject(err);
             else resolve();
           }
@@ -271,9 +271,9 @@ export class NotificationService {
     try {
       await new Promise<void>((resolve, reject) => {
         this.db.db.run(
-          'UPDATE notifications SET read = 1 WHERE user_id = ? AND read = 0',
+          'UPDATE notifications SET read = TRUE WHERE user_id = ? AND read = FALSE',
           [userId],
-          function(err) {
+          function(err: Error | null) {
             if (err) reject(err);
             else resolve();
           }
@@ -295,6 +295,7 @@ export class NotificationService {
    * Case-specific notification methods
    */
   async notifyCaseAssigned(caseId: string, customerId: string, providerId: string, providerName: string): Promise<void> {
+    console.log('🔔 NotificationService - notifyCaseAssigned called:', { caseId, customerId, providerId, providerName });
     await this.createNotification(
       customerId,
       'case_assigned',
@@ -302,6 +303,7 @@ export class NotificationService {
       `${providerName} прие вашата заявка и ще се свърже с вас скоро.`,
       { caseId, providerId }
     );
+    console.log('✅ NotificationService - Case assigned notification created');
   }
 
   async notifyCaseAccepted(caseId: string, providerId: string, customerName: string): Promise<void> {
@@ -326,7 +328,7 @@ export class NotificationService {
            LEFT JOIN users p ON c.provider_id = p.id
            WHERE c.id = ?`,
           [caseId],
-          (err, row) => {
+          (err: Error | null, row: any) => {
             if (err) reject(err);
             else resolve(row);
           }
@@ -377,12 +379,13 @@ export class NotificationService {
       // Get case and provider details
       const caseDetails = await new Promise<any>((resolve, reject) => {
         this.db.db.get(
-          `SELECT c.*, p.first_name, p.last_name, p.business_name
+          `SELECT c.*, u.first_name, u.last_name, sp.business_name
            FROM marketplace_service_cases c
-           LEFT JOIN users p ON c.provider_id = p.id
+           LEFT JOIN users u ON c.provider_id = u.id
+           LEFT JOIN service_provider_profiles sp ON u.id = sp.user_id
            WHERE c.id = ?`,
           [caseId],
-          (err, row) => {
+          (err: Error | null, row: any) => {
             if (err) reject(err);
             else resolve(row);
           }
@@ -401,12 +404,11 @@ export class NotificationService {
       
       const conversation = await new Promise<any>((resolve, reject) => {
         this.db.db.get(
-          `SELECT id FROM conversations 
-           WHERE (participant1_id = ? AND participant2_id = ?) 
-           OR (participant1_id = ? AND participant2_id = ?)
+          `SELECT id FROM marketplace_conversations 
+           WHERE customer_id = ? AND provider_id = ?
            ORDER BY created_at DESC LIMIT 1`,
-          [customerId, providerId, providerId, customerId],
-          (err, row) => {
+          [customerId, providerId],
+          (err: Error | null, row: any) => {
             if (err) reject(err);
             else resolve(row);
           }
@@ -430,7 +432,7 @@ export class NotificationService {
         const messageId = require('uuid').v4();
         await new Promise<void>((resolve, reject) => {
           this.db.db.run(
-            `INSERT INTO messages (id, conversation_id, sender_id, message, message_type, data, created_at)
+            `INSERT INTO marketplace_chat_messages (id, conversation_id, sender_id, message, message_type, data, created_at)
              VALUES (?, ?, ?, ?, ?, ?, ?)`,
             [
               messageId,
@@ -441,7 +443,7 @@ export class NotificationService {
               JSON.stringify({ caseId }), // Include caseId in data
               new Date().toISOString()
             ],
-            (err) => {
+            (err: Error | null) => {
               if (err) {
                 console.error('💬 sendSurveyToChat - Error inserting message:', err);
                 reject(err);

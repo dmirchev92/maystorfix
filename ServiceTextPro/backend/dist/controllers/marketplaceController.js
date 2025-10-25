@@ -3,10 +3,10 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.addReview = exports.sendMessage = exports.getInquiries = exports.createInquiry = exports.getNeighborhoods = exports.getCities = exports.getServiceCategories = exports.createOrUpdateProfile = exports.getProviderConversations = exports.searchProviders = exports.getProvider = void 0;
-const SQLiteDatabase_1 = require("../models/SQLiteDatabase");
+exports.updateConversation = exports.addReview = exports.sendMessage = exports.getInquiries = exports.createInquiry = exports.getNeighborhoods = exports.getCities = exports.getServiceCategories = exports.createOrUpdateProfile = exports.updateUserProfile = exports.getProviderConversations = exports.searchProviders = exports.getProvider = void 0;
+const DatabaseFactory_1 = require("../models/DatabaseFactory");
 const logger_1 = __importDefault(require("../utils/logger"));
-const db = new SQLiteDatabase_1.SQLiteDatabase();
+const db = DatabaseFactory_1.DatabaseFactory.getDatabase();
 const getProvider = async (req, res) => {
     try {
         const { id } = req.params;
@@ -97,6 +97,19 @@ const getProvider = async (req, res) => {
                 }
             });
         });
+        const gallery = await new Promise((resolve, reject) => {
+            db.db.all(`SELECT image_url 
+         FROM provider_gallery 
+         WHERE user_id = ? 
+         ORDER BY created_at DESC`, [actualUserId], (err, rows) => {
+                if (err) {
+                    reject(err);
+                }
+                else {
+                    resolve((rows || []).map((row) => row.image_url));
+                }
+            });
+        });
         const providerData = {
             id: user.id,
             email: user.email,
@@ -121,7 +134,8 @@ const getProvider = async (req, res) => {
             isActive: profile?.is_active !== undefined ? Boolean(profile.is_active) : true,
             profileCreatedAt: profile?.created_at,
             profileUpdatedAt: profile?.updated_at,
-            certificates: certificates
+            certificates: certificates,
+            gallery: gallery
         };
         logger_1.default.info('✅ Provider info retrieved successfully', {
             userId: id,
@@ -156,8 +170,8 @@ const getProvider = async (req, res) => {
 exports.getProvider = getProvider;
 const searchProviders = async (req, res) => {
     try {
-        const { city, category, limit = 50, offset = 0 } = req.query;
-        logger_1.default.info('🔍 Searching providers with filters:', { city, category, limit, offset });
+        const { city, neighborhood, category, limit = 50, offset = 0 } = req.query;
+        logger_1.default.info('🔍 Searching providers with filters:', { city, neighborhood, category, limit, offset });
         let query = `
       SELECT 
         u.id, u.first_name, u.last_name, u.email, u.phone_number,
@@ -168,12 +182,16 @@ const searchProviders = async (req, res) => {
         spp.profile_image_url, spp.rating, spp.total_reviews, spp.is_active
       FROM users u
       LEFT JOIN service_provider_profiles spp ON u.id = spp.user_id
-      WHERE u.role = 'tradesperson' AND (spp.is_active = 1 OR spp.is_active IS NULL)
+      WHERE u.role = 'tradesperson' AND (spp.is_active = TRUE OR spp.is_active IS NULL)
     `;
         const params = [];
         if (city) {
             query += ' AND spp.city = ?';
             params.push(city);
+        }
+        if (neighborhood) {
+            query += ' AND spp.neighborhood = ?';
+            params.push(neighborhood);
         }
         if (category) {
             query += ' AND spp.service_category = ?';
@@ -215,7 +233,7 @@ const searchProviders = async (req, res) => {
         }));
         logger_1.default.info('✅ Provider search completed', {
             resultsCount: transformedProviders.length,
-            filters: { city, category }
+            filters: { city, neighborhood, category }
         });
         res.json({
             success: true,
@@ -283,6 +301,82 @@ const getProviderConversations = async (req, res) => {
     }
 };
 exports.getProviderConversations = getProviderConversations;
+const updateUserProfile = async (req, res) => {
+    try {
+        const userId = req.user?.userId;
+        if (!userId) {
+            res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: 'User not authenticated' } });
+            return;
+        }
+        const { firstName, lastName, phoneNumber, profile, currentPassword, newPassword } = req.body;
+        logger_1.default.info('🔄 Updating user profile:', { userId, hasProfile: !!profile, hasPasswordChange: !!newPassword });
+        if (firstName || lastName || phoneNumber) {
+            await new Promise((resolve, reject) => {
+                const updates = [];
+                const params = [];
+                if (firstName) {
+                    updates.push('first_name = ?');
+                    params.push(firstName);
+                }
+                if (lastName) {
+                    updates.push('last_name = ?');
+                    params.push(lastName);
+                }
+                if (phoneNumber) {
+                    updates.push('phone_number = ?');
+                    params.push(phoneNumber);
+                }
+                if (updates.length > 0) {
+                    updates.push('updated_at = CURRENT_TIMESTAMP');
+                    params.push(userId);
+                    db.db.run(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`, params, (err) => {
+                        if (err)
+                            reject(err);
+                        else
+                            resolve();
+                    });
+                }
+                else {
+                    resolve();
+                }
+            });
+        }
+        if (profile) {
+            await db.createOrUpdateProviderProfile(userId, profile);
+        }
+        if (currentPassword && newPassword) {
+            logger_1.default.info('⚠️ Password change requested but not implemented yet');
+        }
+        const updatedUser = await new Promise((resolve, reject) => {
+            db.db.get('SELECT id, email, first_name, last_name, phone_number, role FROM users WHERE id = ?', [userId], (err, row) => {
+                if (err)
+                    reject(err);
+                else
+                    resolve(row);
+            });
+        });
+        logger_1.default.info('✅ User profile updated successfully:', { userId });
+        res.json({
+            success: true,
+            data: {
+                message: 'Profile updated successfully',
+                user: {
+                    id: updatedUser.id,
+                    email: updatedUser.email,
+                    firstName: updatedUser.first_name,
+                    lastName: updatedUser.last_name,
+                    phoneNumber: updatedUser.phone_number,
+                    role: updatedUser.role
+                }
+            }
+        });
+    }
+    catch (error) {
+        logger_1.default.error('❌ Error updating user profile:', error);
+        res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to update profile' } });
+    }
+};
+exports.updateUserProfile = updateUserProfile;
 const createOrUpdateProfile = async (req, res) => {
     try {
         const { userId, profile, gallery, certificates } = req.body || {};
@@ -291,6 +385,41 @@ const createOrUpdateProfile = async (req, res) => {
             return;
         }
         logger_1.default.info('🔄 Updating provider profile:', { userId, profile: !!profile });
+        if (profile && (profile.firstName || profile.lastName || profile.phoneNumber)) {
+            await new Promise((resolve, reject) => {
+                const updates = [];
+                const params = [];
+                if (profile.firstName) {
+                    updates.push('first_name = ?');
+                    params.push(profile.firstName);
+                }
+                if (profile.lastName) {
+                    updates.push('last_name = ?');
+                    params.push(profile.lastName);
+                }
+                if (profile.phoneNumber) {
+                    updates.push('phone_number = ?');
+                    params.push(profile.phoneNumber);
+                }
+                if (updates.length > 0) {
+                    updates.push('updated_at = CURRENT_TIMESTAMP');
+                    params.push(userId);
+                    db.db.run(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`, params, (err) => {
+                        if (err) {
+                            logger_1.default.error('❌ Error updating users table:', err);
+                            reject(err);
+                        }
+                        else {
+                            logger_1.default.info('✅ Updated users table:', { userId, updates: updates.slice(0, -1) });
+                            resolve();
+                        }
+                    });
+                }
+                else {
+                    resolve();
+                }
+            });
+        }
         await db.createOrUpdateProviderProfile(userId, profile || {});
         if (Array.isArray(gallery))
             await db.replaceProviderGallery(userId, gallery);
@@ -461,7 +590,7 @@ const sendMessage = async (req, res) => {
             const id = `msg_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
             db.db.run(`INSERT INTO marketplace_chat_messages (
           id, conversation_id, sender_type, sender_name, message, message_type, sent_at
-        ) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`, [id, conversationId, senderType, senderName, message, messageType], function (err) {
+        ) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`, [id, conversationId, senderType, senderName, message, messageType], function (err) {
                 if (err) {
                     reject(err);
                 }
@@ -472,7 +601,7 @@ const sendMessage = async (req, res) => {
         });
         await new Promise((resolve, reject) => {
             db.db.run(`UPDATE marketplace_conversations 
-         SET last_message_at = datetime('now') 
+         SET last_message_at = CURRENT_TIMESTAMP 
          WHERE id = ?`, [conversationId], (err) => {
                 if (err)
                     reject(err);
@@ -516,4 +645,76 @@ const addReview = async (req, res) => {
     });
 };
 exports.addReview = addReview;
+const updateConversation = async (req, res) => {
+    try {
+        const { conversationId } = req.params;
+        const { customerName, customerPhone, customerEmail } = req.body;
+        if (!conversationId) {
+            res.status(400).json({
+                success: false,
+                error: {
+                    code: 'BAD_REQUEST',
+                    message: 'Conversation ID is required'
+                }
+            });
+            return;
+        }
+        logger_1.default.info('💬 Updating conversation details:', {
+            conversationId,
+            customerName,
+            customerPhone: customerPhone ? customerPhone.substring(0, 4) + '***' : undefined,
+            customerEmail: customerEmail ? customerEmail.substring(0, 3) + '***' : undefined
+        });
+        await new Promise((resolve, reject) => {
+            const updates = [];
+            const values = [];
+            if (customerName) {
+                updates.push('customer_name = ?');
+                values.push(customerName);
+            }
+            if (customerPhone) {
+                updates.push('customer_phone = ?');
+                values.push(customerPhone);
+            }
+            if (customerEmail) {
+                updates.push('customer_email = ?');
+                values.push(customerEmail);
+            }
+            if (updates.length === 0) {
+                resolve();
+                return;
+            }
+            values.push(conversationId);
+            db.db.run(`UPDATE marketplace_conversations 
+         SET ${updates.join(', ')}, last_message_at = CURRENT_TIMESTAMP
+         WHERE id = ?`, values, function (err) {
+                if (err) {
+                    reject(err);
+                }
+                else {
+                    resolve();
+                }
+            });
+        });
+        logger_1.default.info('✅ Conversation details updated successfully:', { conversationId });
+        res.json({
+            success: true,
+            data: {
+                conversationId,
+                message: 'Conversation updated successfully'
+            }
+        });
+    }
+    catch (error) {
+        logger_1.default.error('Error updating conversation:', error);
+        res.status(500).json({
+            success: false,
+            error: {
+                code: 'INTERNAL_ERROR',
+                message: 'Failed to update conversation'
+            }
+        });
+    }
+};
+exports.updateConversation = updateConversation;
 //# sourceMappingURL=marketplaceController.js.map

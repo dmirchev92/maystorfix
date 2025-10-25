@@ -1,8 +1,8 @@
 import { Request, Response } from 'express';
 import { ReferralService } from '../services/ReferralService';
-import { SQLiteDatabase } from '../models/SQLiteDatabase';
+import { DatabaseFactory } from '../models/DatabaseFactory';
 
-const db = new SQLiteDatabase();
+const db = DatabaseFactory.getDatabase();
 const referralService = new ReferralService(db);
 
 /**
@@ -74,7 +74,7 @@ export const trackProfileClick = async (req: Request, res: Response): Promise<vo
       db.db.get(
         'SELECT id, role FROM users WHERE id = ?',
         [profileId],
-        (err, row: any) => {
+        (err: any, row: any) => {
           if (err) {
             reject(err);
           } else {
@@ -247,7 +247,7 @@ export const validateReferralCode = async (req: Request, res: Response): Promise
       db.db.get(
         'SELECT u.first_name, u.last_name, sp.business_name FROM sp_referral_codes src JOIN users u ON src.user_id = u.id LEFT JOIN service_provider_profiles sp ON u.id = sp.user_id WHERE src.referral_code = ?',
         [code],
-        (err, row: any) => {
+        (err: any, row: any) => {
           if (err) {
             reject(err);
           } else {

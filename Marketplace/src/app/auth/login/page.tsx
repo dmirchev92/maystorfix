@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { useAuth } from '@/contexts/AuthContext'
@@ -11,7 +11,7 @@ interface LoginData {
   rememberMe: boolean
 }
 
-export default function LoginPage() {
+function LoginForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const { login } = useAuth()
@@ -23,6 +23,14 @@ export default function LoginPage() {
   })
 
   useEffect(() => {
+    // SECURITY: Clean URL immediately if it contains sensitive parameters
+    const hasPassword = searchParams.get('password')
+    const hasEmail = searchParams.get('email')
+    if (hasPassword || hasEmail) {
+      console.warn('⚠️ Security: Cleaning sensitive data from URL')
+      window.history.replaceState({}, '', '/auth/login')
+    }
+    
     // Check if user just registered
     if (searchParams.get('registered') === 'true') {
       // Show success message or auto-fill email if available
@@ -49,6 +57,7 @@ export default function LoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    e.stopPropagation() // Prevent any default form submission
 
     if (!formData.email || !formData.password) {
       alert('Моля въведете имейл и парола')
@@ -72,6 +81,11 @@ export default function LoginPage() {
           localStorage.setItem('remember_flag', '1')
         } else {
           localStorage.setItem('remember_flag', '0')
+        }
+        
+        // Clean URL to remove any query parameters (security)
+        if (typeof window !== 'undefined') {
+          window.history.replaceState({}, '', '/auth/login')
         }
         
         // Show success message
@@ -157,7 +171,7 @@ export default function LoginPage() {
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md relative z-20">
         <div className="bg-slate-800/50 backdrop-blur-md border border-white/10 rounded-2xl shadow-2xl p-8">
-          <form className="space-y-6" onSubmit={handleSubmit}>
+          <form className="space-y-6" onSubmit={handleSubmit} method="post" action="javascript:void(0)" autoComplete="off">
             <div>
               <label htmlFor="email" className="block text-sm font-medium text-slate-200">
                 Имейл адрес
@@ -265,5 +279,13 @@ export default function LoginPage() {
         </div>
       </div>
     </div>
+  )
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen flex items-center justify-center">Loading...</div>}>
+      <LoginForm />
+    </Suspense>
   )
 }
